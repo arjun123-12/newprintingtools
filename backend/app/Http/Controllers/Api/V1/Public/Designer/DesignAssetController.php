@@ -27,6 +27,17 @@ class DesignAssetController extends Controller
             }
         }
 
+        if ($request->asset_type === 'text' && $request->has('font_files')) {
+            $patterns = ['%.ttf', '%.otf', '%.woff', '%.woff2', '%.eot'];
+            $fontFiles = $request->boolean('font_files');
+            $query->where(function ($paths) use ($patterns, $fontFiles) {
+                if (!$fontFiles) $paths->whereNull('file_path')->orWhere(function ($nonFonts) use ($patterns) {
+                    foreach ($patterns as $pattern) $nonFonts->whereRaw('LOWER(file_path) NOT LIKE ?', [$pattern]);
+                });
+                else foreach ($patterns as $pattern) $paths->orWhereRaw('LOWER(file_path) LIKE ?', [$pattern]);
+            });
+        }
+
         if ($request->has('category_id')) {
             $query->where('category_id', $request->category_id);
         }

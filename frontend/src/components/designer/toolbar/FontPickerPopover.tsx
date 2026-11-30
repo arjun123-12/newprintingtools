@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
-import { Search, Check, Sparkles } from 'lucide-react';
-import { POPULAR_FONTS, FontFamilyItem, loadFont } from '../utils/fonts';
+import { Search, Check } from 'lucide-react';
+import { loadCustomFont } from '../utils/fonts';
+import { fontFamilyKey, useUploadedFonts, type UploadedFont } from '../utils/useUploadedFonts';
 
 interface FontPickerPopoverProps {
   currentFamily: string;
@@ -18,7 +19,7 @@ export const FontPickerPopover: React.FC<FontPickerPopoverProps> = ({
   customFonts,
 }) => {
   const [search, setSearch] = useState('');
-  const [activeCategory, setActiveCategory] = useState<string>('all');
+  const uploaded = useUploadedFonts();
   const popoverRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -31,39 +32,25 @@ export const FontPickerPopover: React.FC<FontPickerPopoverProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [onClose]);
 
-  const categories = [
-    { id: 'all', label: 'All' },
-    { id: 'sans-serif', label: 'Sans Serif' },
-    { id: 'serif', label: 'Serif' },
-    { id: 'display', label: 'Display' },
-    { id: 'handwriting', label: 'Handwriting' },
-  ];
+  const localFonts: UploadedFont[] = (customFonts ?? []).map((font) => ({
+    id: `local-${fontFamilyKey(font.family || font.name)}`,
+    name: font.name,
+    family: font.family || font.name,
+    fontUrl: font.url || '',
+    category: 'custom',
+    source: 'custom',
+    weight: 'normal',
+    style: 'normal',
+  }));
+  const uniqueFonts = new Map(uploaded.fonts.map((font) => [fontFamilyKey(font.family), font]));
+  localFonts.forEach((font) => uniqueFonts.set(fontFamilyKey(font.family), font));
+  const filteredFonts = [...uniqueFonts.values()].filter((font) =>
+    font.name.toLowerCase().includes(search.trim().toLowerCase())
+  );
 
-  const allFonts: FontFamilyItem[] = [
-    ...(customFonts || []).map((cf) => ({
-      id: `custom-${cf.name.toLowerCase().replace(/\s+/g, '-')}`,
-      name: cf.name,
-      family: cf.family || cf.name,
-      category: 'sans-serif' as const,
-      source: 'custom' as const,
-    })),
-    ...POPULAR_FONTS,
-  ];
-
-  const filteredFonts = allFonts.filter((f) => {
-    const matchesSearch =
-      f.name.toLowerCase().includes(search.toLowerCase()) ||
-      f.family.toLowerCase().includes(search.toLowerCase());
-    const matchesCat =
-      activeCategory === 'all' ||
-      f.category === activeCategory ||
-      (f.source === 'custom' && activeCategory === 'all');
-    return matchesSearch && matchesCat;
-  });
-
-  const handleSelect = async (font: FontFamilyItem) => {
-    await loadFont(font);
-    onSelectFamily(font.name);
+  const handleSelect = async (font: UploadedFont) => {
+    if (font.fontUrl) await loadCustomFont(font.name, font.fontUrl, font.weight, font.style);
+    onSelectFamily(font.family);
     onClose();
   };
 
@@ -87,31 +74,10 @@ export const FontPickerPopover: React.FC<FontPickerPopoverProps> = ({
         />
       </div>
 
-      {/* Category Pills */}
-      <div className="flex items-center gap-1 overflow-x-auto pb-2 custom-scrollbar mb-1 border-b border-gray-100">
-        {categories.map((cat) => (
-          <button
-            key={cat.id}
-            type="button"
-            onClick={() => setActiveCategory(cat.id)}
-            className={`px-2 py-1 rounded-lg text-[10px] font-semibold whitespace-nowrap transition ${
-              activeCategory === cat.id
-                ? 'bg-blue-50 text-blue-600 border border-blue-200'
-                : 'text-gray-600 hover:bg-gray-100'
-            }`}
-          >
-            {cat.label}
-          </button>
-        ))}
-      </div>
-
       {/* Font List */}
       <div className="max-h-60 overflow-y-auto custom-scrollbar space-y-0.5 pr-1">
         {filteredFonts.map((font) => {
-          const isSelected =
-            currentFamily === font.family ||
-            currentFamily.includes(font.name) ||
-            currentFamily.toLowerCase().startsWith(font.name.toLowerCase());
+          const isSelected = fontFamilyKey(currentFamily) === fontFamilyKey(font.family);
 
           return (
             <button
@@ -128,16 +94,13 @@ export const FontPickerPopover: React.FC<FontPickerPopoverProps> = ({
                 {font.name}
               </span>
               <div className="flex items-center gap-1.5 flex-shrink-0">
-                {font.popular && (
-                  <span className="p-0.5 text-amber-500" title="Popular Font">
-                    <Sparkles className="w-3 h-3" />
-                  </span>
-                )}
                 {isSelected && <Check className="w-4 h-4 text-blue-600" />}
               </div>
             </button>
           );
         })}
+        {!filteredFonts.length && <p className="px-3 py-2 text-xs text-gray-500">{uploaded.isPending ? 'Loading uploaded fonts…' : 'No uploaded fonts found.'}</p>}
+        {uploaded.hasNextPage && <button type="button" disabled={uploaded.isFetchingNextPage} onClick={() => void uploaded.fetchNextPage()} className="w-full px-3 py-2 text-xs font-semibold text-violet-700">Load more fonts</button>}
       </div>
     </div>
   );

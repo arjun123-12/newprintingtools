@@ -135,6 +135,7 @@ export function AssetFormModal({ isOpen, onClose, asset, activeType, categories,
     setLoading(true);
     setError(null);
     try {
+      const skipped: string[] = [];
       for (let i = 0; i < filesArray.length; i++) {
         const itemFile = filesArray[i];
         const baseName = itemFile.name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' ').trim();
@@ -168,10 +169,19 @@ export function AssetFormModal({ isOpen, onClose, asset, activeType, categories,
         if (formData.category_id) {
           payload.category_id = formData.category_id;
         }
-        await designAssetService.createAsset(payload);
+        try {
+          await designAssetService.createAsset(payload);
+        } catch (err: any) {
+          if (!err.response?.data?.errors?.duplicate_font) throw err;
+          skipped.push(itemFile.name);
+        }
       }
       onSaved();
-      onClose();
+      if (skipped.length) {
+        setError("Already uploaded and skipped: " + skipped.join(", "));
+      } else {
+        onClose();
+      }
     } catch (err: any) {
       setError(err.response?.data?.message || err.message || 'Failed to upload folder files');
     } finally {

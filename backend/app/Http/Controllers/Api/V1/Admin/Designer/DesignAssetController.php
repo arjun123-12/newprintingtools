@@ -190,7 +190,17 @@ class DesignAssetController extends Controller
         $filePath = null;
         $thumbnailPath = null;
 
+        $fontLock = null;
         try {
+            if ($validated['asset_type'] === 'text' && $request->hasFile('file') && $this->isFontFile($request->file('file')->getClientOriginalName())) {
+                $fontLock = \Illuminate\Support\Facades\Cache::lock('designer-font-upload', 120);
+                $fontLock->block(8);
+                $hash = hash_file('sha256', $request->file('file')->getRealPath()) ?: null;
+                $this->assertUniqueFont($validated, $hash, null);
+                $validated['metadata'] = $validated['metadata'] ?? [];
+                $validated['metadata']['_font_upload_sha256'] = $hash;
+            }
+
             if ($request->hasFile('file')) {
                 $uploadedFile = $request->file('file');
                 $ext = strtolower($uploadedFile->getClientOriginalExtension());
@@ -248,6 +258,8 @@ class DesignAssetController extends Controller
             $this->deleteStoredFile($thumbnailPath);
 
             throw $exception;
+        } finally {
+            $fontLock?->release();
         }
     }
 
@@ -387,7 +399,23 @@ class DesignAssetController extends Controller
         $newFilePath = null;
         $newThumbnailPath = null;
 
+        $fontValues = array_replace($asset->only(['name', 'fabric_json', 'metadata']), $validated);
+        $fontLock = null;
         try {
+            $fontFile = $request->file('file');
+            $fontPath = $fontFile?->getClientOriginalName() ?? $oldFilePath;
+            $familyChanged = $this->fontFamily($fontValues) !== $this->fontFamily($asset->only(['name', 'fabric_json', 'metadata']));
+            if ($assetType === 'text' && $this->isFontFile($fontPath) && ($fontFile || $familyChanged)) {
+                $fontLock = \Illuminate\Support\Facades\Cache::lock('designer-font-upload', 120);
+                $fontLock->block(8);
+                $hash = $fontFile ? (hash_file('sha256', $fontFile->getRealPath()) ?: null) : null;
+                $this->assertUniqueFont($fontValues, $hash, $asset->id);
+                if ($fontFile) {
+                    $validated['metadata'] = $fontValues['metadata'] ?? [];
+                    $validated['metadata']['_font_upload_sha256'] = $hash;
+                }
+            }
+
             if ($request->hasFile('file')) {
                 $uploadedFile = $request->file('file');
                 $ext = strtolower($uploadedFile->getClientOriginalExtension());
@@ -441,6 +469,8 @@ class DesignAssetController extends Controller
             $this->deleteStoredFile($newThumbnailPath);
 
             throw $exception;
+        } finally {
+            $fontLock?->release();
         }
     }
 
@@ -512,6 +542,42 @@ class DesignAssetController extends Controller
      * Ensure the selected category exists, is active, and matches
      * the selected asset type.
      */
+    private function isFontFile(?string $path): bool
+    {
+        return in_array(strtolower(pathinfo($path ?? '', PATHINFO_EXTENSION)), ['ttf', 'otf', 'woff', 'woff2', 'eot'], true);
+    }
+
+    private function fontFamily(array $values): string
+    {
+        $family = data_get($values, 'fabric_json.fontFamily') ?: data_get($values, 'metadata.textStyle.fontFamily')
+            ?: data_get($values, 'metadata.fontFamily') ?: ($values['name'] ?? '');
+        $family = str_replace([chr(34), chr(39)], '', explode(',', (string) $family, 2)[0]);
+        return mb_strtolower(trim(preg_replace('/\s+/u', ' ', $family) ?? ''));
+    }
+
+    private function assertUniqueFont(array $values, ?string $hash, ?string $excludeId): void
+    {
+        $family = $this->fontFamily($values);
+        $query = DesignAsset::query()->where('asset_type', 'text');
+        if ($excludeId !== null) {
+            $query->whereKeyNot($excludeId);
+        }
+
+        foreach ($query->select(['id', 'name', 'file_path', 'fabric_json', 'metadata'])->cursor() as $asset) {
+            if (!$this->isFontFile($asset->file_path)) continue;
+            $existingHash = data_get($asset->metadata, '_font_upload_sha256');
+            if ($hash && !$existingHash) {
+                $path = Storage::disk('public')->path($asset->file_path);
+                $existingHash = is_readable($path) ? hash_file('sha256', $path) : null;
+            }
+            if (($family !== '' && $family === $this->fontFamily($asset->only(['name', 'fabric_json', 'metadata']))) || ($hash && $hash === $existingHash)) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'duplicate_font' => "This font is already uploaded as {$asset->name}.",
+                ]);
+            }
+        }
+    }
+
     private function getAndValidateCategory(
         string $categoryId,
         string $assetType

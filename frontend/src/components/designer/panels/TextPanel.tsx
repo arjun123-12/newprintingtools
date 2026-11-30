@@ -1,12 +1,13 @@
 'use client';
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { Type, Sparkles, Loader2, Search, SlidersHorizontal, ChevronRight, Check, Crown } from 'lucide-react';
+import { Type, Sparkles, Loader2, Search, ChevronRight, Check } from 'lucide-react';
 import { CanvasManager } from '../canvas/CanvasManager';
 import { SelectedObjectState } from '@/types/designer';
 import { DesignAsset, DesignAssetCategory, designAssetService } from '@/services/designAssetService';
 import { LoadingState, EmptyState } from '@/components/admin/shared';
 import { POPULAR_FONTS, loadCustomFont, loadFont } from '../utils/fonts';
+import { useUploadedFonts } from '../utils/useUploadedFonts';
 import type { FontFamilyItem } from '../utils/fonts';
 import { formatImageUrl, getProxiedImageUrl } from '@/utils/imageUrl';
 
@@ -174,15 +175,12 @@ const TEXT_PRESETS_PAGE_SIZE = 30;
 export const TextPanel: React.FC<TextPanelProps> = ({
   canvasManager,
   selected,
-  loadMoreFontsRequest = 0,
   loadMoreUploadedFontsRequest = 0,
   onFontPaginationAvailabilityChange,
 }) => {
   const [activeTab, setActiveTab] = useState<'font' | 'styles'>('font');
   const [fontSearch, setFontSearch] = useState('');
-  const [showFontFilters, setShowFontFilters] = useState(false);
-  const [fontCategory, setFontCategory] = useState<string>('all');
-  const [visibleFontCount, setVisibleFontCount] = useState(30);
+  const uploadedFonts = useUploadedFonts();
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
   const [newTextColor, setNewTextColor] = useState('#111827');
   const normalizedSelectedType = String(selected?.type || '')
@@ -214,39 +212,9 @@ export const TextPanel: React.FC<TextPanelProps> = ({
     return family.split(',')[0].replace(/['"]/g, '').trim() || 'Inter';
   };
 
-  const uploadedFontRows = useMemo(() => presets.flatMap((asset) => {
-    const config = asset.fabric_json || {};
-    const textStyle = asset.metadata?.textStyle || asset.metadata?.textEffectConfig || {};
-    const rawFamily = config.fontFamily || textStyle.fontFamily || asset.metadata?.fontFamily || '';
-    const rawUrl = asset.file_url || asset.file_path || asset.metadata?.fontUrl || textStyle.fontUrl || config.fontUrl || '';
-    if (!rawFamily || !rawUrl) return [];
-    return [{
-      id: `uploaded-${asset.id}`,
-      name: cleanFontName(String(rawFamily)),
-      family: String(rawFamily),
-      category: 'custom' as const,
-      fontUrl: getProxiedImageUrl(String(rawUrl)) || formatImageUrl(String(rawUrl)),
-    }];
-  }), [presets]);
-
-  const filteredBrowseFonts = useMemo(() => {
-    const query = fontSearch.trim().toLowerCase();
-    const builtIn = POPULAR_FONTS.filter((font) => fontCategory === 'all' || font.category === fontCategory)
-      .filter((font) => !query || font.name.toLowerCase().includes(query) || font.category.includes(query));
-    const uploaded = uploadedFontRows.filter((font) =>
-      (!query || font.name.toLowerCase().includes(query)) &&
-      (fontCategory === 'all' || fontCategory === 'custom')
-    );
-    return { uploaded, builtIn };
-  }, [fontSearch, fontCategory, uploadedFontRows]);
-
-  useEffect(() => setVisibleFontCount(30), [fontSearch, fontCategory]);
-
-  useEffect(() => {
-    if (loadMoreFontsRequest > 0) {
-      setVisibleFontCount((count) => count + 30);
-    }
-  }, [loadMoreFontsRequest]);
+  const matchingFonts = uploadedFonts.fonts.filter((font) =>
+    font.name.toLowerCase().includes(fontSearch.trim().toLowerCase())
+  );
 
   const isCurrentFont = (fontFamilyName?: string) => {
     if (!fontFamilyName || !selected?.fontFamily) return false;
@@ -293,7 +261,7 @@ export const TextPanel: React.FC<TextPanelProps> = ({
       try {
         setLoading(true);
         const [firstAssetsPage, catsRes] = await Promise.all([
-          designAssetService.getPublicAssets({ asset_type: 'text', per_page: TEXT_PRESETS_PAGE_SIZE, page: 1 }),
+          designAssetService.getPublicAssets({ asset_type: 'text', font_files: 0, per_page: TEXT_PRESETS_PAGE_SIZE, page: 1 }),
           designAssetService.getPublicCategories('text'),
         ]);
         const nextPresets = extractResponseArray<DesignAsset>(firstAssetsPage);
@@ -325,6 +293,7 @@ export const TextPanel: React.FC<TextPanelProps> = ({
       setLoadingMorePresets(true);
       const response = await designAssetService.getPublicAssets({
         asset_type: 'text',
+        font_files: 0,
         per_page: TEXT_PRESETS_PAGE_SIZE,
         page: nextPage,
       });
@@ -343,26 +312,18 @@ export const TextPanel: React.FC<TextPanelProps> = ({
   };
 
   useEffect(() => {
-    if (loadMoreUploadedFontsRequest > 0) {
-      void handleLoadMorePresets();
-    }
-    // The request counter changes only when the Uploads panel asks for a page.
+    if (loadMoreUploadedFontsRequest > 0) void uploadedFonts.fetchNextPage();
+    // The counter changes only when the Uploads panel requests a page.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadMoreUploadedFontsRequest]);
 
   useEffect(() => {
     onFontPaginationAvailabilityChange?.({
-      hasMoreFonts: POPULAR_FONTS.length > visibleFontCount,
-      hasMoreUploadedFonts: hasMorePresets,
-      loadingMoreUploadedFonts: loadingMorePresets,
+      hasMoreFonts: false,
+      hasMoreUploadedFonts: uploadedFonts.hasNextPage,
+      loadingMoreUploadedFonts: uploadedFonts.isFetchingNextPage,
     });
-  }, [
-    filteredBrowseFonts.builtIn.length,
-    visibleFontCount,
-    hasMorePresets,
-    loadingMorePresets,
-    onFontPaginationAvailabilityChange,
-  ]);
+  }, [uploadedFonts.hasNextPage, uploadedFonts.isFetchingNextPage, onFontPaginationAvailabilityChange]);
 
   // Preload custom fonts
   useEffect(() => {
@@ -578,40 +539,33 @@ export const TextPanel: React.FC<TextPanelProps> = ({
           <div className="relative flex items-center">
             <Search className="pointer-events-none absolute left-3 h-4 w-4 text-gray-500" />
             <input value={fontSearch} onChange={(event) => setFontSearch(event.target.value)} placeholder="Try ‘Calligraphy’ or ‘Open Sans’" className="h-11 w-full rounded-xl border border-gray-300 bg-white pl-10 pr-11 text-sm outline-none focus:border-purple-500 focus:ring-2 focus:ring-purple-100" />
-            <button type="button" onClick={() => setShowFontFilters((current) => !current)} title="Filter fonts" aria-label="Filter fonts" className={`absolute right-2 rounded-lg p-2 ${showFontFilters ? 'bg-purple-100 text-purple-700' : 'text-gray-600 hover:bg-gray-100'}`}><SlidersHorizontal className="h-4 w-4" /></button>
           </div>
-
-          {showFontFilters && <div className="flex flex-wrap gap-1.5">
-            {[
-              ['all', 'All'], ['sans-serif', 'Sans'], ['serif', 'Serif'],
-              ['display', 'Display'], ['handwriting', 'Handwriting'], ['custom', 'Uploaded'],
-            ].map(([key, label]) => <button key={key} type="button" onClick={() => setFontCategory(key)} className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${fontCategory === key ? 'bg-purple-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>{label}</button>)}
-          </div>}
 
           {isTextSelected && <div className="truncate rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-600">Selected font: <strong className="text-gray-900">{cleanFontName(selected?.fontFamily)}</strong></div>}
 
-          {fontCategory === 'all' || fontCategory === 'custom' ? <section className="overflow-hidden rounded-xl border border-gray-200 bg-white">
-            <div className="flex items-center gap-2 border-b border-gray-100 px-3 py-3">
-              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-gray-100 text-gray-700"><Type className="h-4 w-4" /></span>
-              <span className="flex-1 text-sm font-bold text-gray-800">Brand Kit</span>
-              <Crown className="h-4 w-4 text-gray-400" />
-            </div>
-            {filteredBrowseFonts.uploaded.length ? <div className="p-1.5">
-              {filteredBrowseFonts.uploaded.map((font) => {
-                const current = cleanFontName(selected?.fontFamily).toLowerCase() === font.name.toLowerCase();
-                return <button key={font.id} type="button" onClick={() => void handleBrowseFont({ id: font.id, name: font.name, family: font.family, category: 'custom', source: 'custom' }, font.fontUrl)} className={`flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left transition ${current ? 'bg-purple-100 text-gray-900' : 'text-gray-800 hover:bg-gray-50'}`}><ChevronRight className="h-3.5 w-3.5 text-gray-500" /><span className="flex-1 truncate text-sm" style={{ fontFamily: font.family }}>{font.name}</span>{current && <Check className="h-4 w-4 text-purple-700" />}</button>;
-              })}
-            </div> : <p className="px-4 py-5 text-center text-xs text-gray-500">No brand fonts set for this Brand Kit.</p>}
-          </section> : null}
-
-          {fontCategory !== 'custom' && <section className="space-y-1.5">
-            <p className="flex items-center gap-2 px-1 py-1 text-xs font-bold text-gray-800"><Sparkles className="h-4 w-4" />Popular fonts</p>
-            {filteredBrowseFonts.builtIn.slice(0, visibleFontCount).map((font) => {
-              const current = cleanFontName(selected?.fontFamily).toLowerCase() === cleanFontName(font.family).toLowerCase();
-              return <button key={font.id} type="button" onClick={() => void handleBrowseFont(font)} className={`flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left transition ${current ? 'bg-purple-100 text-gray-900' : 'text-gray-800 hover:bg-gray-100'}`}><ChevronRight className="h-3.5 w-3.5 shrink-0 text-gray-500" /><span className="flex-1 truncate text-sm" style={{ fontFamily: font.family }}>{font.name}</span>{font.popular && <Crown className="h-3.5 w-3.5 text-gray-400" />}{current && <Check className="h-4 w-4 shrink-0 text-gray-900" />}</button>;
+          <section aria-label="Uploaded fonts" className="overflow-hidden rounded-xl border border-gray-200 bg-white p-1.5">
+            {matchingFonts.map((font) => {
+              const current = cleanFontName(selected?.fontFamily).toLowerCase() === font.name.toLowerCase();
+              return (
+                <button key={font.id} type="button" onClick={() => void handleBrowseFont(font, font.fontUrl)} aria-pressed={current}
+                  className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm text-gray-800 hover:bg-gray-50">
+                  <span className="truncate" style={{ fontFamily: font.family }}>{font.name}</span>
+                  {current && <Check className="h-4 w-4 text-purple-700" />}
+                </button>
+              );
             })}
-            {!filteredBrowseFonts.builtIn.length && fontCategory !== 'custom' && <p className="px-2 py-8 text-center text-sm text-gray-500">No fonts found.</p>}
-          </section>}
+            {!matchingFonts.length && (
+              <p className="px-4 py-5 text-center text-xs text-gray-500">
+                {uploadedFonts.isPending ? 'Loading uploaded fonts…' : uploadedFonts.isError ? 'Uploaded fonts could not be loaded.' : 'No uploaded fonts found.'}
+              </p>
+            )}
+            {uploadedFonts.hasNextPage && (
+              <button type="button" disabled={uploadedFonts.isFetchingNextPage} onClick={() => void uploadedFonts.fetchNextPage()}
+                className="w-full rounded-lg px-3 py-2 text-xs font-semibold text-violet-700">
+                {uploadedFonts.isFetchingNextPage ? 'Loading…' : 'Load more fonts'}
+              </button>
+            )}
+          </section>
 
         </div>
       ) : (
@@ -802,7 +756,7 @@ export const TextPanel: React.FC<TextPanelProps> = ({
                     className="min-w-0 flex-1 truncate text-[21px] leading-8 transition-colors select-none"
                     style={{ ...previewStyle, fontFamily: `\"${String(fontName).replace(/[\"']/g, '')}\", sans-serif` }}
                   >
-                    {fontName || previewText}
+                    {previewText}
                   </span>
                   {isSelectedFont && isTextSelected ? <Check className="h-4 w-4 shrink-0 text-purple-700" /> : <ChevronRight className="h-4 w-4 shrink-0 text-gray-400" />}
                 </button>

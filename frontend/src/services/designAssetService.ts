@@ -59,6 +59,7 @@ export interface PaginatedResponse<T> {
 }
 
 export interface AssetQueryParams {
+  font_files?: 0 | 1;
   asset_type?: AssetType | string;
   category_id?: string;
   search?: string;
