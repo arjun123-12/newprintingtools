@@ -139,6 +139,11 @@ class CartService
 
         // Verify product exists
         $product = Product::findOrFail($productId);
+        if (!$product->isAvailableForOrder()) {
+            throw ValidationException::withMessages([
+                'product_id' => ["The product '{$product->name}' is currently unavailable for order."],
+            ]);
+        }
 
         // Verify artwork if provided
         if ($artworkId) {

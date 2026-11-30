@@ -271,7 +271,7 @@ class CheckoutService
                 ]);
             }
 
-            if ($product->is_active === false || $product->status === 'archived') {
+            if (!$product->isAvailableForOrder()) {
                 throw ValidationException::withMessages([
                     'cart' => ["The product '{$product->name}' is currently unavailable for order."],
                 ]);

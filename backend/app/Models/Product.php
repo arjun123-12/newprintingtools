@@ -107,6 +107,11 @@ class Product extends Model
         'gallery_images' => 'array',
     ];
 
+    public function isAvailableForOrder(): bool
+    {
+        return $this->is_active !== false && $this->status !== 'archived';
+    }
+
     /*
     |--------------------------------------------------------------------------
     | Relationships
