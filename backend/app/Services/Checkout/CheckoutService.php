@@ -4,10 +4,10 @@ namespace App\Services\Checkout;
 
 use App\Models\Artwork;
 use App\Models\Cart;
-use App\Models\CartItem;
 use App\Models\Product;
 use App\Models\User;
 use App\Models\UserAddress;
+use App\Services\Cart\CartService;
 use App\Services\Pricing\PricingCalculatorService;
 use App\Services\Shipping\ShippingCalculatorService;
 use Illuminate\Validation\ValidationException;
@@ -18,7 +18,8 @@ class CheckoutService
 
     public function __construct(
         protected PricingCalculatorService $pricingCalculator,
-        protected ShippingCalculatorService $shippingCalculator
+        protected ShippingCalculatorService $shippingCalculator,
+        protected CartService $cartService
     ) {}
 
     /**
@@ -27,27 +28,9 @@ class CheckoutService
      */
     public function getCheckoutData(User $user, ?string $sessionId = null, ?array $addressOverride = null): array
     {
-        // 1. Fetch user's cart from database
-        $cart = Cart::where('user_id', $user->id)->first();
-
-        // If user has a guest cart in this session, merge it
-        if (!empty($sessionId)) {
-            $guestCart = Cart::where('session_id', $sessionId)
-                ->where(function ($q) use ($user) {
-                    $q->whereNull('user_id')->orWhere('user_id', '!=', $user->id);
-                })
-                ->first();
-
-            if ($guestCart && $guestCart->id !== $cart?->id) {
-                if (!$cart) {
-                    $guestCart->update(['user_id' => $user->id]);
-                    $cart = $guestCart;
-                } else {
-                    CartItem::where('cart_id', $guestCart->id)->update(['cart_id' => $cart->id]);
-                    $guestCart->delete();
-                }
-            }
-        }
+        $cart = !empty($sessionId)
+            ? $this->cartService->getOrCreateCart($sessionId, $user->id)
+            : Cart::where('user_id', $user->id)->first();
 
         // 2. Load saved addresses
         $addresses = UserAddress::where('user_id', $user->id)->get();

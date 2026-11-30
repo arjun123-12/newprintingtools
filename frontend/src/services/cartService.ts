@@ -60,7 +60,7 @@ export interface AddToCartPayload {
 
 import { safeLocalStorage } from '@/utils/storageHelper';
 
-function getSessionHeader(): Record<string, string> {
+export function getSessionHeader(): Record<string, string> {
   if (typeof window === 'undefined') return {};
   let sessionId = safeLocalStorage.getItem<string>('designer_session_id');
   if (!sessionId) {

@@ -621,6 +621,18 @@ export default function CheckoutPage() {
     );
   }
 
+  if (fetchError && !checkoutData) {
+    return (
+      <div className="mx-auto max-w-xl space-y-4 px-4 py-20 text-center" role="alert">
+        <h1 className="text-2xl font-bold text-slate-900">Could not load checkout</h1>
+        <p className="text-sm text-slate-600">{fetchError}</p>
+        <Link href="/cart" className="font-semibold text-sky-700 hover:underline">
+          Return to Shopping Cart
+        </Link>
+      </div>
+    );
+  }
+
   // 3. Empty Cart State
   if (checkoutData?.is_empty || !checkoutData?.items || checkoutData.items.length === 0) {
     return (

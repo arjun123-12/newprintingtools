@@ -1,5 +1,6 @@
 import { apiClient } from '@/services/api/client';
 import { API_ENDPOINTS } from '@/services/api/endpoints';
+import { getSessionHeader } from '@/services/cartService';
 
 export interface CheckoutAddress {
   name: string;
@@ -147,7 +148,10 @@ class CheckoutService {
     city?: string;
     state?: string;
   }): Promise<CheckoutDataResponse> {
-    const response = await apiClient.get(API_ENDPOINTS.CHECKOUT_DATA, { params });
+    const response = await apiClient.get(API_ENDPOINTS.CHECKOUT_DATA, {
+      params,
+      headers: getSessionHeader(),
+    });
     return response.data?.data;
   }
 
