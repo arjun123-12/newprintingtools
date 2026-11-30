@@ -44,9 +44,10 @@ export interface AttendanceRecord {
 interface AttendanceContextType {
   attendance: AttendanceRecord | null;
   status: AttendanceStatus;
-  isIdleModalOpen: boolean;
   activeBreak: AttendanceBreakRecord | null;
   sessionDurationSeconds: number;
+  workingDurationSeconds: number;
+  flushAttendance: () => Promise<void>;
   currentBreakDurationSeconds: number;
   totalBreakSeconds: number;
   isActionLoading: boolean;
@@ -54,7 +55,6 @@ interface AttendanceContextType {
   attendanceLogout: () => Promise<void>;
   startBreak: () => Promise<void>;
   endBreak: () => Promise<void>;
-  resumeWorking: () => Promise<void>;
   refreshAttendance: () => Promise<void>;
 }
 
@@ -62,7 +62,7 @@ const AttendanceContext = createContext<AttendanceContextType | null>(null);
 
 const INACTIVITY_TIMEOUT_MS = 120_000; // 120 seconds (2 minutes)
 const MOUSE_THROTTLE_MS = 5_000; // Throttle mousemove to once every 5 seconds
-const HEARTBEAT_INTERVAL_MS = 60_000; // 60 seconds periodic heartbeat
+const HEARTBEAT_INTERVAL_MS = 15_000;
 const LEADER_RENEWAL_MS = 5_000; // Multi-tab leader election renewal
 const LEADER_KEY = 'employee_attendance_leader';
 const LAST_ACTIVITY_KEY = 'employee_last_activity_ts';
@@ -79,9 +79,10 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
 
   const [attendance, setAttendance] = useState<AttendanceRecord | null>(null);
   const [status, setStatus] = useState<AttendanceStatus>('logged_out');
-  const [isIdleModalOpen, setIsIdleModalOpen] = useState<boolean>(false);
   const [activeBreak, setActiveBreak] = useState<AttendanceBreakRecord | null>(null);
   const [sessionDurationSeconds, setSessionDurationSeconds] = useState<number>(0);
+  const [workingDurationSeconds, setWorkingDurationSeconds] = useState(0);
+  const heartbeatInFlightRef = useRef<Promise<void> | null>(null);
   const [currentBreakDurationSeconds, setCurrentBreakDurationSeconds] = useState<number>(0);
   const [totalBreakSeconds, setTotalBreakSeconds] = useState<number>(0);
   const [isActionLoading, setIsActionLoading] = useState<boolean>(false);
@@ -116,6 +117,47 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const flushAttendance = useCallback(async () => {
+    if (statusRef.current !== 'active' && statusRef.current !== 'idle') return;
+
+    try {
+      const stored = localStorage.getItem(LEADER_KEY);
+      const leader = stored ? JSON.parse(stored) : null;
+      if (leader?.tabId !== tabIdRef.current && leader?.expiry > Date.now()) return;
+    } catch {
+      // Continue when storage is unavailable.
+    }
+
+    if (heartbeatInFlightRef.current) await heartbeatInFlightRef.current;
+    if (statusRef.current !== 'active' && statusRef.current !== 'idle') return;
+    if (heartbeatInFlightRef.current) return;
+
+    const activeDelta = Math.min(120, accumulatedActiveDeltaRef.current);
+    const idleDelta = Math.min(120, accumulatedIdleDeltaRef.current);
+    accumulatedActiveDeltaRef.current -= activeDelta;
+    accumulatedIdleDeltaRef.current -= idleDelta;
+
+    const request = apiClient.post(API_ENDPOINTS.ATTENDANCE_HEARTBEAT, {
+      active_seconds_delta: activeDelta,
+      idle_seconds_delta: idleDelta,
+      status: statusRef.current,
+    }).then((res) => {
+      if (res.data?.success && res.data?.data?.attendance && statusRef.current !== 'logged_out') {
+        setAttendance(res.data.data.attendance);
+      }
+    }).catch(() => {
+      if (statusRef.current === 'active' || statusRef.current === 'idle') {
+        accumulatedActiveDeltaRef.current += activeDelta;
+        accumulatedIdleDeltaRef.current += idleDelta;
+      }
+    }).finally(() => {
+      heartbeatInFlightRef.current = null;
+    });
+
+    heartbeatInFlightRef.current = request;
+    await request;
+  }, []);
+
   // Fetch current attendance session on mount or refresh
   const refreshAttendance = useCallback(async () => {
     if (!isEmployee) return;
@@ -130,7 +172,6 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
           setAttendance(att);
           setStatus('logged_out');
           statusRef.current = 'logged_out';
-          setIsIdleModalOpen(false);
           setActiveBreak(null);
           setSessionDurationSeconds(0);
           setCurrentBreakDurationSeconds(0);
@@ -139,6 +180,7 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
         }
 
         setAttendance(att);
+        setWorkingDurationSeconds(att.working_seconds ?? (att.active_seconds + att.idle_seconds));
         setActiveBreak(curBreak);
         setTotalBreakSeconds(att.break_seconds ?? 0);
 
@@ -151,17 +193,14 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
         if (curBreak && !curBreak.ended_at) {
           setStatus('on_break');
           statusRef.current = 'on_break';
-          setIsIdleModalOpen(false);
           const startedAt = new Date(curBreak.started_at).getTime();
           setCurrentBreakDurationSeconds(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
         } else if (att.status === 'idle') {
           setStatus('idle');
           statusRef.current = 'idle';
-          setIsIdleModalOpen(true);
         } else {
           setStatus('active');
           statusRef.current = 'active';
-          setIsIdleModalOpen(false);
         }
       }
     } catch {
@@ -176,7 +215,6 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
       setAttendance(null);
       setStatus('logged_out');
       statusRef.current = 'logged_out';
-      setIsIdleModalOpen(false);
       setActiveBreak(null);
     }
   }, [isEmployee, refreshAttendance]);
@@ -191,9 +229,9 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
       if (response.data?.success && response.data?.data) {
         const newAtt: AttendanceRecord = response.data.data.attendance;
         setAttendance(newAtt);
+        setWorkingDurationSeconds(newAtt.working_seconds ?? (newAtt.active_seconds + newAtt.idle_seconds));
         setStatus('active');
         statusRef.current = 'active';
-        setIsIdleModalOpen(false);
         setActiveBreak(null);
         setSessionDurationSeconds(0);
         setCurrentBreakDurationSeconds(0);
@@ -218,11 +256,11 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
     setIsActionLoading(true);
 
     try {
+      await flushAttendance();
       const response = await apiClient.post(API_ENDPOINTS.ATTENDANCE_LOGOUT);
       if (response.data?.success) {
         setStatus('logged_out');
         statusRef.current = 'logged_out';
-        setIsIdleModalOpen(false);
         setActiveBreak(null);
         setCurrentBreakDurationSeconds(0);
         accumulatedActiveDeltaRef.current = 0;
@@ -237,32 +275,7 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
     } finally {
       setIsActionLoading(false);
     }
-  }, [broadcast, isActionLoading]);
-
-  // Resume active status (either by mouse activity or clicking "Continue Working")
-  const resumeWorking = useCallback(async () => {
-    const now = Date.now();
-    lastActivityRef.current = now;
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(LAST_ACTIVITY_KEY, String(now));
-    }
-
-    if (statusRef.current === 'idle') {
-      setStatus('active');
-      statusRef.current = 'active';
-      setIsIdleModalOpen(false);
-
-      broadcast({ type: 'RESUME_ACTIVE', payload: { timestamp: now } });
-
-      try {
-        await apiClient.post(API_ENDPOINTS.ATTENDANCE_STATUS, { status: 'active' });
-      } catch {
-        // Ignore network errors
-      }
-    } else if (isIdleModalOpen) {
-      setIsIdleModalOpen(false);
-    }
-  }, [broadcast, isIdleModalOpen]);
+  }, [broadcast, flushAttendance, isActionLoading]);
 
   // Start break
   const startBreak = useCallback(async () => {
@@ -270,6 +283,7 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
     setIsActionLoading(true);
 
     try {
+      await flushAttendance();
       const response = await apiClient.post(API_ENDPOINTS.ATTENDANCE_BREAK_START);
       if (response.data?.success) {
         const newBreak = response.data.data?.break;
@@ -277,7 +291,6 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
 
         setStatus('on_break');
         statusRef.current = 'on_break';
-        setIsIdleModalOpen(false);
         setActiveBreak(newBreak);
         setCurrentBreakDurationSeconds(0);
         if (updatedAttendance) {
@@ -290,7 +303,7 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
     } finally {
       setIsActionLoading(false);
     }
-  }, [broadcast, isActionLoading]);
+  }, [broadcast, flushAttendance, isActionLoading]);
 
   // End break
   const endBreak = useCallback(async () => {
@@ -340,15 +353,17 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
           case 'ATTENDANCE_LOGIN':
             statusRef.current = 'active';
             setStatus('active');
-            setIsIdleModalOpen(false);
-            if (data.payload?.attendance) setAttendance(data.payload.attendance);
+            if (data.payload?.attendance) {
+              const row = data.payload.attendance;
+              setAttendance(row);
+              setWorkingDurationSeconds(row.working_seconds ?? (row.active_seconds + row.idle_seconds));
+            }
             setSessionDurationSeconds(0);
             lastActivityRef.current = Date.now();
             break;
           case 'ATTENDANCE_LOGOUT':
             statusRef.current = 'logged_out';
             setStatus('logged_out');
-            setIsIdleModalOpen(false);
             setActiveBreak(null);
             setCurrentBreakDurationSeconds(0);
             break;
@@ -356,7 +371,6 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
             if (statusRef.current !== 'logged_out') {
               statusRef.current = 'active';
               setStatus('active');
-              setIsIdleModalOpen(false);
               if (data.payload?.timestamp) {
                 lastActivityRef.current = Number(data.payload.timestamp);
               }
@@ -366,13 +380,11 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
             if (statusRef.current !== 'on_break' && statusRef.current !== 'logged_out') {
               statusRef.current = 'idle';
               setStatus('idle');
-              setIsIdleModalOpen(true);
             }
             break;
           case 'START_BREAK':
             statusRef.current = 'on_break';
             setStatus('on_break');
-            setIsIdleModalOpen(false);
             if (data.payload?.break) setActiveBreak(data.payload.break);
             if (data.payload?.attendance) {
               setAttendance(data.payload.attendance);
@@ -405,7 +417,6 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
           if (statusRef.current === 'idle') {
             statusRef.current = 'active';
             setStatus('active');
-            setIsIdleModalOpen(false);
           }
         }
       }
@@ -427,7 +438,6 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
       if (statusRef.current === 'idle') {
         statusRef.current = 'active';
         setStatus('active');
-        setIsIdleModalOpen(false);
         broadcast({ type: 'RESUME_ACTIVE', payload: { timestamp: now } });
         void apiClient.post(API_ENDPOINTS.ATTENDANCE_STATUS, { status: 'active' }).catch(() => {});
       }
@@ -464,8 +474,12 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!isEmployee) return;
 
+    let lastTick = Date.now();
     const timer = setInterval(() => {
       const now = Date.now();
+      const elapsed = Math.min(120, Math.floor((now - lastTick) / 1000));
+      if (elapsed <= 0) return;
+      lastTick = now - ((now - lastTick) % 1000);
 
       // If logged out, do not run attendance timers
       if (statusRef.current === 'logged_out') {
@@ -473,12 +487,12 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
       }
 
       // Live overall session duration timer
-      setSessionDurationSeconds((prev) => prev + 1);
+      setSessionDurationSeconds((prev) => prev + elapsed);
 
       // If on break:
       if (statusRef.current === 'on_break') {
-        setCurrentBreakDurationSeconds((prev) => prev + 1);
-        setTotalBreakSeconds((prev) => prev + 1);
+        setCurrentBreakDurationSeconds((prev) => prev + elapsed);
+        setTotalBreakSeconds((prev) => prev + elapsed);
         return; // Inactivity detection is strictly paused during breaks
       }
 
@@ -490,25 +504,28 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
       const inactiveDuration = now - effectiveLastActivity;
 
       if (statusRef.current === 'active') {
-        accumulatedActiveDeltaRef.current += 1;
+        const idleElapsed = Math.min(elapsed, Math.max(0, Math.floor((inactiveDuration - INACTIVITY_TIMEOUT_MS) / 1000)));
+        accumulatedActiveDeltaRef.current += elapsed - idleElapsed;
+        accumulatedIdleDeltaRef.current += idleElapsed;
+        setWorkingDurationSeconds((prev) => prev + elapsed);
 
         if (inactiveDuration >= INACTIVITY_TIMEOUT_MS) {
           statusRef.current = 'idle';
           setStatus('idle');
-          setIsIdleModalOpen(true);
 
           broadcast({ type: 'BECOME_IDLE' });
           void apiClient.post(API_ENDPOINTS.ATTENDANCE_STATUS, { status: 'idle' }).catch(() => {});
         }
       } else if (statusRef.current === 'idle') {
-        accumulatedIdleDeltaRef.current += 1;
+        accumulatedIdleDeltaRef.current += elapsed;
+        setWorkingDurationSeconds((prev) => prev + elapsed);
       }
     }, 1000);
 
     return () => clearInterval(timer);
   }, [isEmployee, broadcast]);
 
-  // Periodic 60-second Heartbeat with Leader Election (only while attendance is running)
+  // Periodic heartbeat with leader election (only while attendance is running)
   useEffect(() => {
     if (!isEmployee) return;
 
@@ -543,69 +560,35 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
     }, LEADER_RENEWAL_MS);
 
     const heartbeatTimer = setInterval(() => {
-      if (typeof window === 'undefined') return;
-
-      // Do not send heartbeat if attendance session is logged out
-      if (statusRef.current === 'logged_out') {
-        accumulatedActiveDeltaRef.current = 0;
-        accumulatedIdleDeltaRef.current = 0;
-        return;
-      }
-
-      let isLeader = false;
       try {
-        const leaderDataStr = localStorage.getItem(LEADER_KEY);
-        if (leaderDataStr) {
-          const parsed = JSON.parse(leaderDataStr);
-          isLeader = parsed.tabId === currentTabId;
+        const stored = localStorage.getItem(LEADER_KEY);
+        const leader = stored ? JSON.parse(stored) : null;
+        if (leader?.tabId !== currentTabId && leader?.expiry > Date.now()) {
+          accumulatedActiveDeltaRef.current = 0;
+          accumulatedIdleDeltaRef.current = 0;
+          return;
         }
       } catch {
-        isLeader = true;
+        // Continue when storage is unavailable.
       }
-
-      if (!isLeader) {
-        accumulatedActiveDeltaRef.current = 0;
-        accumulatedIdleDeltaRef.current = 0;
-        return;
-      }
-
-      const activeDelta = accumulatedActiveDeltaRef.current;
-      const idleDelta = accumulatedIdleDeltaRef.current;
-      accumulatedActiveDeltaRef.current = 0;
-      accumulatedIdleDeltaRef.current = 0;
-
-      void apiClient
-        .post(API_ENDPOINTS.ATTENDANCE_HEARTBEAT, {
-          active_seconds_delta: activeDelta,
-          idle_seconds_delta: idleDelta,
-          status: statusRef.current,
-        })
-        .then((res) => {
-          if (res.data?.success && res.data?.data?.attendance) {
-            setAttendance(res.data.data.attendance);
-            setTotalBreakSeconds(res.data.data.attendance.break_seconds ?? 0);
-          }
-        })
-        .catch(() => {
-          accumulatedActiveDeltaRef.current += activeDelta;
-          accumulatedIdleDeltaRef.current += idleDelta;
-        });
+      void flushAttendance();
     }, HEARTBEAT_INTERVAL_MS);
 
     return () => {
       clearInterval(leaderTimer);
       clearInterval(heartbeatTimer);
     };
-  }, [isEmployee]);
+  }, [isEmployee, flushAttendance]);
 
   return (
     <AttendanceContext.Provider
       value={{
         attendance,
         status,
-        isIdleModalOpen,
         activeBreak,
         sessionDurationSeconds,
+        workingDurationSeconds,
+        flushAttendance,
         currentBreakDurationSeconds,
         totalBreakSeconds,
         isActionLoading,
@@ -613,7 +596,6 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
         attendanceLogout,
         startBreak,
         endBreak,
-        resumeWorking,
         refreshAttendance,
       }}
     >

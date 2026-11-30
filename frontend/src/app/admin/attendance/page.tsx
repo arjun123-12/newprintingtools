@@ -148,6 +148,14 @@ export default function AdminAttendancePage() {
     return () => clearTimeout(delayDebounce);
   }, [fetchAttendances]);
 
+  const currentPage = pagination.current_page;
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') void fetchAttendances(currentPage);
+    }, 15000);
+    return () => clearInterval(timer);
+  }, [fetchAttendances, currentPage]);
+
   const handleRefresh = () => {
     setRefreshing(true);
     void fetchAttendances(pagination.current_page);

@@ -109,7 +109,8 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
       sideCount?: number;
   } | null>(null);
 
-  const [productReady, setProductReady] = useState(false);
+  const [configuredProductId, setConfiguredProductId] = useState<string | null>(null);
+  const productReady = configuredProductId === productId;
   const [loadingPrice, setLoadingPrice] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [addedSuccess, setAddedSuccess] = useState(false);
@@ -158,32 +159,31 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
           setSelectedGsmId(DEFAULT_PAPER_STOCKS[0].id);
         }
 
-        // 2. Printing Side Options (Lock to single side or double side based on product/design selection)
-        if (p?.printing_pricing?.enabled && Array.isArray(p.printing_pricing.options)) {
-          const activeOpts = p.printing_pricing.options.filter(
-            (o: any) => o.is_active !== false && o.active !== false
-          );
-          if (activeOpts.length > 0) {
-            let isDouble = false;
-            if (printSides !== undefined || pageCount !== undefined) {
-              isDouble = printSides === 'both' || printSides === 'double' || (pageCount !== undefined && pageCount > 1);
-            } else if (p?.print_sides) {
-              isDouble = p.print_sides === 'both' || p.print_sides === 'double';
-            } else if (Array.isArray(p?.sides)) {
-              isDouble = p.sides.length > 1;
+        const printing = p.printing_pricing;
+        const configuredSides = Array.isArray(printing?.options) ? printing.options : [];
+        const activeOptions = printing?.enabled ? configuredSides.filter((option: any) =>
+          option.is_active !== false && option.active !== false
+        ).map((option: any) => ({ ...option, id: option.id || option.side_type || option.name })).filter((option: any) => option.id) : [];
+
+        if (printing?.enabled && configuredSides.length === 0 && Array.isArray(printing.gsm_options)) {
+          for (const [id, name] of [['front_only', 'Single-sided'], ['front_back', 'Double-sided']]) {
+            if (printing.gsm_options.some((stock: any) => stock.is_active !== false && stock.active !== false
+              && (stock.side_tiers?.[id]?.length || stock.sides?.[id]?.tiers?.length))) {
+              activeOptions.push({ id, name, side_type: id });
             }
-
-            const targetOpt = isDouble
-              ? activeOpts.find(isDoubleSidedPrintingOption) || activeOpts[0]
-              : activeOpts.find((o: any) => !isDoubleSidedPrintingOption(o)) || activeOpts[0];
-
-            setPrintingOptions([targetOpt]);
-            setPrintingSide(targetOpt.id || (isDouble ? 'front_back' : 'front_only'));
-          } else {
-            setPrintingOptions([]);
-            setPrintingSide('');
           }
         }
+
+        const prefersDouble = printSides !== undefined || pageCount !== undefined
+          ? printSides === 'both' || printSides === 'double' || (pageCount ?? 0) > 1
+          : p.print_sides === 'both' || p.print_sides === 'double' || (!p.print_sides && p.sides?.length > 1);
+        const defaultSide = activeOptions.find((option: any) => isDoubleSidedPrintingOption(option) === prefersDouble && option.is_default)
+          || activeOptions.find((option: any) => isDoubleSidedPrintingOption(option) === prefersDouble)
+          || activeOptions.find((option: any) => option.is_default)
+          || activeOptions[0];
+
+        setPrintingOptions(activeOptions);
+        setPrintingSide(defaultSide?.id ?? '');
 
         // 3. Folding Options
         if (p?.folding_pricing?.enabled) {
@@ -211,10 +211,10 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
           setFoldingOptions([]);
           setSelectedFolding('no_fold');
         }
-        setProductReady(true);
+        setConfiguredProductId(productId);
       } catch (err) {
         console.warn('Could not load product configuration:', err);
-        if (isInline && isMounted) setError('Could not load print options. Reopen Review to try again.');
+        if (isMounted) setError('Could not load print options. Reopen Review to try again.');
       }
     };
 
@@ -232,18 +232,18 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
 
   // Available quantities based on selected GSM and printing configuration
   const availableQuantities = React.useMemo(() => {
-    if (activeGsmObj) {
-      if (activeGsmObj.side_tiers && activeGsmObj.side_tiers[printingSide]) {
-        return activeGsmObj.side_tiers[printingSide].map((t: any) => t.quantity);
-      }
-      if (activeGsmObj.tiers && activeGsmObj.tiers.length > 0) {
-        return activeGsmObj.tiers.map((t: any) => t.quantity);
-      }
-    }
-    if (currentPrintingConfig?.tiers && currentPrintingConfig.tiers.length > 0) {
-      return currentPrintingConfig.tiers.map((t: any) => t.quantity);
-    }
-    return QUANTITY_OPTIONS;
+    const sideType = currentPrintingConfig?.side_type ||
+      (isDoubleSidedPrintingOption(currentPrintingConfig) ? 'front_back' : 'front_only');
+    const sideTiers = activeGsmObj?.side_tiers;
+    const specificTiers = sideTiers && Object.keys(sideTiers).length
+      ? sideTiers[printingSide] ?? sideTiers[sideType] ??
+        sideTiers[isDoubleSidedPrintingOption(currentPrintingConfig) ? 'front_back' : 'front_only']
+      : activeGsmObj?.sides?.[printingSide]?.tiers ?? activeGsmObj?.sides?.[sideType]?.tiers;
+    const tiers = [...(specificTiers ?? []), ...(currentPrintingConfig?.tiers ?? []), ...(activeGsmObj?.tiers ?? [])];
+    const quantities = Array.from(new Set<number>(tiers
+      .map((tier: any) => Number(tier.quantity || tier.min_quantity || tier.minQuantity))
+      .filter((value: number) => Number.isInteger(value) && value > 0)));
+    return quantities.length ? quantities.sort((a, b) => a - b) : QUANTITY_OPTIONS;
   }, [activeGsmObj, printingSide, currentPrintingConfig]);
 
   // When options change, ensure quantity matches an available tier
@@ -253,12 +253,19 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
     }
   }, [availableQuantities, quantity]);
 
-  const quoteKey = JSON.stringify([quantity, selectedGsmId, printingSide, selectedFolding]);
+  const selectedOptions = React.useMemo(() => ({
+    ...(selectedGsmId ? { gsm_id: selectedGsmId } : {}),
+    paper_stock: activeGsmObj?.name || activeGsmObj?.stock_name || 'Standard',
+    ...(printingSide ? { printing_side_id: printingSide } : {}),
+    ...(selectedFolding && selectedFolding !== 'no_fold' ? { folding_style: selectedFolding } : {}),
+  }), [activeGsmObj, selectedGsmId, printingSide, selectedFolding]);
+
+  const quoteKey = JSON.stringify([productId, quantity, selectedOptions]);
   const [quotedOptions, setQuotedOptions] = useState<string | null>(null);
 
   // Fetch dynamic authoritative price whenever quantity, GSM, printingSide, or folding changes
   useEffect(() => {
-    if (!isOpen || !productId || (isInline && !productReady)) return;
+    if (!isOpen || !productId || !productReady || !availableQuantities.includes(quantity)) return;
 
     if (!shouldFetchProductConfiguration(productId)) {
       setLoadingPrice(false);
@@ -272,21 +279,10 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
       setQuotedOptions(null);
       setError(null);
       try {
-        const selected_options: Record<string, any> = {
-          gsm_id: selectedGsmId,
-          paper_stock: activeGsmObj?.name || activeGsmObj?.stock_name || 'Standard',
-        };
-        if (printingSide) {
-          selected_options.printing_side_id = printingSide;
-        }
-        if (selectedFolding && selectedFolding !== 'no_fold') {
-          selected_options.folding_style = selectedFolding;
-        }
-
         const response = await apiClient.post('/pricing/calculate', {
           product_id: productId,
           quantity,
-          selected_options,
+          selected_options: selectedOptions,
         });
 
         if (isMounted && response.data?.success && response.data?.data) {
@@ -301,7 +297,7 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
             unitPriceExGst: Number(d.unit_price_ex_gst || 0),
             perCardPrice: printingDetails.per_card_price || (quantity > 0 ? Number(printingDetails.fixed_total_price || d.subtotal_ex_gst) / quantity : 0),
             printingPrice: Number(printingDetails.fixed_total_price ?? d.subtotal_ex_gst),
-            foldingCharge: Number(foldingDetails.folding_charge || 0),
+            foldingCharge: Number(foldingDetails.charge_ex_gst ?? foldingDetails.folding_charge ?? 0),
             foldingName: foldingDetails.style_name || activeFoldingObj?.name,
             isPrintingConfig: Boolean(printingDetails.enabled),
             configName: printingDetails.option_name,
@@ -329,12 +325,12 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [isOpen, productId, quantity, selectedGsmId, printingSide, selectedFolding, activeGsmObj, activeFoldingObj, isInline, productReady, quoteKey]);
+  }, [isOpen, productId, quantity, selectedOptions, availableQuantities, activeGsmObj, activeFoldingObj, currentPrintingConfig, productReady, quoteKey]);
 
   const { openEnquiryModal, isAdmin } = useEnquiry();
 
   const handleAddToCart = async () => {
-    if (submitting || (prepareArtwork && quotedOptions !== quoteKey)) return;
+    if (submitting || ((isAdmin || prepareArtwork) && shouldFetchProductConfiguration(productId) && quotedOptions !== quoteKey)) return;
 
     if (!isAdmin && !prepareArtwork) {
       onClose();
@@ -370,26 +366,13 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
     setError(null);
 
     try {
-      const selectedOpts: Record<string, any> = {
-        gsm_id: selectedGsmId,
-        gsm_name: activeGsmObj?.name || 'Standard GSM',
-        paper_stock: activeGsmObj?.name || activeGsmObj?.stock_name || 'Standard Art Paper',
+      const selectedOpts = {
+        ...selectedOptions,
         artwork_name: artworkName,
+        ...(activeGsmObj?.name ? { gsm_name: activeGsmObj.name } : {}),
+        ...(currentPrintingConfig?.name ? { printing_side_name: currentPrintingConfig.name } : {}),
+        ...(selectedOptions.folding_style && activeFoldingObj?.name ? { folding_name: activeFoldingObj.name } : {}),
       };
-
-      if (printingSide) {
-        selectedOpts.printing_side_id = printingSide;
-        if (currentPrintingConfig?.name) {
-          selectedOpts.printing_side_name = currentPrintingConfig.name;
-        }
-      }
-
-      if (selectedFolding && selectedFolding !== 'no_fold') {
-        selectedOpts.folding_style = selectedFolding;
-        if (activeFoldingObj?.name) {
-          selectedOpts.folding_name = activeFoldingObj.name;
-        }
-      }
 
       await cartService.addItem({
         product_id: productId,
@@ -511,27 +494,35 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
 
               }
 
-              {/* Printing Configuration / Sides (Locked to chosen product sides: single or double) */}
+              {/* Printing configuration / sides */}
               {printingOptions.length > 0 && (
                 <div className="space-y-2">
                   <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
                     Printing Side Option
                   </label>
                   <div className="grid grid-cols-1 gap-2">
-                    {printingOptions.map((opt) => (
-                      <div
-                        key={opt.id}
-                        className="p-2.5 rounded-xl border text-left text-xs font-semibold flex items-center justify-between bg-sky-50 border-sky-500 text-sky-900 ring-1 ring-sky-500 shadow-2xs"
-                      >
-                        <span className="truncate">
-                          {opt.name}
-                          <span className="ml-2 font-medium text-sky-700">
-                            · {isDoubleSidedPrintingOption(opt) ? '2 sides · Front + Back' : '1 side · Front only'}
+                    {printingOptions.map((option) => {
+                      const selected = printingSide === option.id;
+                      return (
+                        <button
+                          key={option.id}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => setPrintingSide(option.id)}
+                          className={`flex items-center justify-between rounded-xl border p-2.5 text-left text-xs font-semibold ${selected
+                            ? 'border-sky-500 bg-sky-50 text-sky-900 ring-1 ring-sky-500'
+                            : 'border-slate-200 bg-white text-slate-700 hover:border-sky-300'}`}
+                        >
+                          <span>
+                            {option.name}
+                            <span className="ml-2 font-medium text-slate-600">
+                              · {isDoubleSidedPrintingOption(option) ? '2 sides · Front + Back' : '1 side · Front only'}
+                            </span>
                           </span>
-                        </span>
-                        <CheckCircle2 className="w-4 h-4 text-sky-600 shrink-0" />
-                      </div>
-                    ))}
+                          {selected && <CheckCircle2 aria-hidden="true" className="h-4 w-4 shrink-0 text-sky-600" />}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -719,7 +710,7 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
               <button
                 type="button"
                 onClick={handleAddToCart}
-                disabled={submitting || loadingPrice || Boolean(prepareArtwork && quotedOptions !== quoteKey)}
+                disabled={submitting || loadingPrice || Boolean((isAdmin || prepareArtwork) && quotedOptions !== quoteKey && shouldFetchProductConfiguration(productId))}
                 className="w-full py-3.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm rounded-xl shadow-lg shadow-emerald-600/20 hover:shadow-xl transition flex items-center justify-center gap-2 disabled:opacity-50"
               >
                 {submitting ? (

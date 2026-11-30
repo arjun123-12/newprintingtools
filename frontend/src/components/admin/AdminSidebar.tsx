@@ -1,5 +1,6 @@
 'use client';
 
+import { useAttendance } from '@/context/AttendanceContext';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
@@ -256,6 +257,7 @@ export default function AdminSidebar() {
   const pathname = usePathname();
   const router = useRouter();
   const { user, logout } = useAuth();
+  const { flushAttendance } = useAttendance();
 
   const [enquiryNotificationCount, setEnquiryNotificationCount] = useState<number>(0);
   const latestEnquiryIdRef = useRef<number>(0);
@@ -340,6 +342,7 @@ export default function AdminSidebar() {
 
   async function handleLogout() {
     try {
+      await flushAttendance();
       await logout();
     } catch {
       removeAuthToken();

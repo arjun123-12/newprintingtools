@@ -84,6 +84,8 @@ export default function CartPage() {
 
   const items = cart?.items || [];
   const subtotalExGst = Number(cart?.subtotal_ex_gst || 0);
+  const gstAmount = Number(cart?.gst_amount || 0);
+  const totalIncGst = Number(cart?.total_inc_gst ?? (subtotalExGst + gstAmount));
 
   return (
     <div className="relative isolate min-h-full bg-[linear-gradient(145deg,#eff8ff_0%,#f5f3ff_42%,#f8fafc_72%,#ffffff_100%)]">
@@ -203,7 +205,7 @@ export default function CartPage() {
                       <div className="flex items-start justify-between gap-2">
                         <h3 className="text-base font-bold text-slate-900">{productName}</h3>
                         <span className="text-base font-black text-slate-900 sm:hidden">
-                          ${Number(item.subtotal_ex_gst).toFixed(2)}
+                          ${Number(item.total_inc_gst).toFixed(2)}
                         </span>
                       </div>
 
@@ -215,6 +217,9 @@ export default function CartPage() {
 
                     {/* Selected Options Badges */}
                     <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                      {item.selected_options?.printing_side_name && (
+                        <p className="mt-1 text-xs text-slate-600">{item.selected_options.printing_side_name}</p>
+                      )}
                       {item.selected_options?.paper_stock && (
                         <span className="px-2 py-0.5 rounded-md bg-slate-100 font-medium">
                           {item.selected_options.paper_stock}
@@ -265,9 +270,9 @@ export default function CartPage() {
 
                     <div className="text-right hidden sm:block">
                       <span className="text-lg font-black text-slate-900 block">
-                        ${Number(item.subtotal_ex_gst).toFixed(2)}
+                        ${Number(item.total_inc_gst).toFixed(2)}
                       </span>
-                      <span className="text-[10px] text-slate-400">product cost</span>
+                      <span className="text-[10px] text-slate-400">Incl. GST</span>
                     </div>
                   </div>
                 </div>
@@ -284,17 +289,22 @@ export default function CartPage() {
 
             <div className="space-y-3 text-sm">
               <div className="flex items-center justify-between text-slate-500">
-                <span>Products total</span>
+                <span>Subtotal (ex GST)</span>
                 <span className="font-semibold text-slate-800">${subtotalExGst.toFixed(2)}</span>
+              </div>
+
+              <div className="flex items-center justify-between text-slate-500">
+                <span>GST</span>
+                <span className="font-semibold text-slate-800">${gstAmount.toFixed(2)}</span>
               </div>
 
               <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
                 <div>
-                  <span className="text-base font-black text-slate-900 block">Product cost</span>
-                  <span className="text-[11px] text-slate-400">Excludes GST and delivery</span>
+                  <span className="text-base font-black text-slate-900 block">Total incl. GST</span>
+                  <span className="text-[11px] text-slate-400">Delivery calculated separately</span>
                 </div>
                 <span className="text-2xl font-black text-slate-900">
-                  ${subtotalExGst.toFixed(2)}
+                  ${totalIncGst.toFixed(2)}
                 </span>
               </div>
             </div>

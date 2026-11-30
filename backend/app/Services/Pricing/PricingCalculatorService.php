@@ -59,6 +59,14 @@ class PricingCalculatorService
                 $numericGsm = preg_replace('/[^0-9]/', '', $cleanGsmKey);
 
                 foreach ($gsmOptions as $gsmOpt) {
+                    if (strtolower((string) ($gsmOpt['id'] ?? '')) === $cleanGsmKey) {
+                        $matchedGsm = $gsmOpt;
+                        break;
+                    }
+                }
+
+                foreach ($gsmOptions as $gsmOpt) {
+                    if ($matchedGsm !== null) break;
                     $optId = strtolower((string) ($gsmOpt['id'] ?? ''));
                     $optName = strtolower(trim((string) ($gsmOpt['name'] ?? '')));
                     $optStock = strtolower(trim((string) ($gsmOpt['stock_name'] ?? '')));
@@ -173,9 +181,12 @@ class PricingCalculatorService
             }
 
             // 3. Resolve the authoritative fixed-total price for (GSM, Printing Side, Quantity)
-            $sideKey = $matchedSide['id'] ?? $matchedSide['side_type'] ?? 'front_only';
+            $sideKey = $matchedSide['id'] ?? $matchedSide['side_type'] ?? $matchedSide['name'] ?? (empty($printingSides) && $selectedSideKey === 'front_back' ? 'front_back' : 'front_only');
             $sideType = $matchedSide['side_type'] ?? ($sideKey === 'front_back' ? 'front_back' : 'front_only');
-            $isDoubleSided = $sideType === 'front_back' || str_contains(strtolower((string) $sideKey), 'back') || str_contains(strtolower((string) ($matchedSide['name'] ?? '')), 'double');
+            $sideName = strtolower((string) ($matchedSide['name'] ?? ''));
+            $isDoubleSided = in_array(strtolower((string) $sideType), ['front_back', 'both', 'double', 'two_sides'], true)
+                || str_contains(strtolower((string) $sideKey), 'back')
+                || str_contains($sideName, 'double') || str_contains($sideName, 'both sides');
 
             $matchedTier = null;
             $totalPrice = 0.0;
@@ -243,24 +254,10 @@ class PricingCalculatorService
                 $gsmTier = $matchedGsm && !empty($matchedGsm['tiers']) ? $findMatchingTier($matchedGsm['tiers']) : null;
                 $sideTier = $matchedSide && !empty($matchedSide['tiers']) ? $findMatchingTier($matchedSide['tiers']) : null;
 
-                if ($isDoubleSided) {
-                    // Double-sided requested: use double-sided tier from side config or GSM tier
-                    if ($sideTier !== null) {
-                        $matchedTier = $sideTier;
-                        $totalPrice = (float) ($sideTier['total_price'] ?? $sideTier['price'] ?? 0);
-                    } elseif ($gsmTier !== null) {
-                        $matchedTier = $gsmTier;
-                        $totalPrice = (float) ($gsmTier['total_price'] ?? $gsmTier['price'] ?? 0);
-                    }
-                } else {
-                    // Single-sided requested: use GSM tier if available, otherwise side tier
-                    if ($gsmTier !== null) {
-                        $matchedTier = $gsmTier;
-                        $totalPrice = (float) ($gsmTier['total_price'] ?? $gsmTier['price'] ?? 0);
-                    } elseif ($sideTier !== null) {
-                        $matchedTier = $sideTier;
-                        $totalPrice = (float) ($sideTier['total_price'] ?? $sideTier['price'] ?? 0);
-                    }
+                // Explicit side prices take priority over general GSM pricing.
+                $matchedTier = $sideTier ?? $gsmTier;
+                if ($matchedTier !== null) {
+                    $totalPrice = (float) ($matchedTier['total_price'] ?? $matchedTier['price'] ?? 0);
                 }
             }
 

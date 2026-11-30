@@ -22,7 +22,7 @@ export const EmployeeAttendanceBar: React.FC = () => {
   const {
     attendance,
     status,
-    sessionDurationSeconds,
+    workingDurationSeconds,
     currentBreakDurationSeconds,
     totalBreakSeconds,
     isActionLoading,
@@ -121,13 +121,13 @@ export const EmployeeAttendanceBar: React.FC = () => {
                 </span>
               </div>
 
-              {/* Session Duration */}
-              <div className="flex items-center gap-1.5" title="Total Session Duration">
+              {/* Working time */}
+              <div className="flex items-center gap-1.5" title="Working time including idle time, excluding breaks">
                 <Timer className="h-3.5 w-3.5 text-slate-400" />
                 <span>
-                  Session:{' '}
+                  Working:{' '}
                   <strong className="text-slate-800 font-semibold">
-                    {isClockedIn ? formatTimer(sessionDurationSeconds) : '—'}
+                    {isClockedIn ? formatTimer(workingDurationSeconds) : '—'}
                   </strong>
                 </span>
               </div>

@@ -7,7 +7,6 @@ import AdminAuthGuard from '@/components/admin/AdminAuthGuard';
 import AdminAssistantLauncher from '@/components/admin/AdminAssistantLauncher';
 import { AttendanceProvider } from '@/context/AttendanceContext';
 import { EmployeeAttendanceBar } from '@/components/admin/attendance/EmployeeAttendanceBar';
-import { IdleConfirmationModal } from '@/components/admin/attendance/IdleConfirmationModal';
 
 interface AdminLayoutClientProps {
   children: ReactNode;
@@ -57,7 +56,6 @@ export default function AdminLayoutClient({
             {children}
           </div>
           {!isQrOrderView && <AdminAssistantLauncher />}
-          <IdleConfirmationModal />
         </div>
       </AttendanceProvider>
     </AdminAuthGuard>
