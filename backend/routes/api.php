@@ -713,6 +713,11 @@ Route::middleware(['auth:sanctum', 'admin.access'])
                 'bulkDestroy',
             ])->name('designer.asset-categories.bulk-destroy');
 
+            Route::post('/designer/assets/delete-all-text', [
+                DesignAssetController::class,
+                'destroyAllText',
+            ])->name('designer.assets.destroy-all-text');
+
             Route::post('/designer/assets/bulk-delete', [
                 DesignAssetController::class,
                 'bulkDestroy',

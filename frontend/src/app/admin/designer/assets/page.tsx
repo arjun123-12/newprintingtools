@@ -327,6 +327,27 @@ export default function AdminAssetsPage() {
     });
   };
 
+  const handleDeleteAllTextAssets = () => {
+    setConfirmDialog({
+      isOpen: true,
+      title: 'Delete All Text Assets',
+      message: 'Permanently delete all uploaded fonts, text presets, and their files across all pages, including records hidden by search? Saved artwork that uses these font files may render differently. This action cannot be undone.',
+      onConfirm: async () => {
+        try {
+          setIsBulkDeleting(true);
+          await designAssetService.deleteAllTextAssets();
+          setSelectedAssetIds(new Set());
+          setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
+        } catch (err: unknown) {
+          alert('Failed to delete text assets: ' + (err instanceof Error ? err.message : 'Unknown error'));
+        } finally {
+          await loadData();
+          setIsBulkDeleting(false);
+        }
+      },
+    });
+  };
+
   const handleBulkDeleteCategories = () => {
     const ids = Array.from(selectedCategoryIds);
     if (ids.length === 0) return;
@@ -508,6 +529,18 @@ export default function AdminAssetsPage() {
                 )}
               </div>
             )
+          )}
+
+          {activeTab === 'text' && (
+            <button
+              type="button"
+              onClick={handleDeleteAllTextAssets}
+              disabled={isBulkDeleting || loading}
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-rose-200 px-3 py-1.5 text-xs font-bold text-rose-700 transition hover:bg-rose-50 disabled:opacity-50"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Delete All Text Assets
+            </button>
           )}
 
           {/* Search Bar */}

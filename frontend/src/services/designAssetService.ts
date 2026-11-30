@@ -229,6 +229,11 @@ class DesignAssetService {
     await api.delete(`/admin/designer/assets/${id}`);
   }
 
+  async deleteAllTextAssets(): Promise<number> {
+    const response = await api.post('/admin/designer/assets/delete-all-text');
+    return response.data.deleted_count;
+  }
+
   /** Admin: bulk delete assets. */
   async bulkDeleteAssets(ids: string[]): Promise<number> {
     if (ids.length === 0) return 0;

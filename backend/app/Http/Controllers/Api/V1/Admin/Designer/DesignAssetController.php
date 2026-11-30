@@ -512,11 +512,18 @@ class DesignAssetController extends Controller
             ],
         ]);
 
-        $assets = DesignAsset::whereIn(
-            'id',
-            $validated['ids']
-        )->get();
+        return $this->deleteAssets(DesignAsset::whereIn('id', $validated['ids'])->get());
+    }
 
+    public function destroyAllText(): JsonResponse
+    {
+        return $this->deleteAssets(
+            DesignAsset::where('asset_type', 'text')->lazyById(250)
+        );
+    }
+
+    private function deleteAssets(iterable $assets): JsonResponse
+    {
         $deletedCount = 0;
 
         foreach ($assets as $asset) {

@@ -13193,9 +13193,10 @@ export class CanvasManager {
   ): Promise<void> {
     if (!this.canvas) return;
     this.enableSelectionMode();
+    let imageUrl = url;
     try {
-      const safeUrl = await urlToSafeDataUrl(url);
-      const res = await loadSVGFromURL(safeUrl);
+      imageUrl = await urlToSafeDataUrl(url);
+      const res = await loadSVGFromURL(imageUrl);
       const objects = (res?.objects || []).filter(
         (o): o is FabricObject => !!o
       );
@@ -13204,11 +13205,6 @@ export class CanvasManager {
       if (objects.length > 0) {
         const obj = util.groupSVGElements(objects, optionsInfo);
         this.ensureObjectId(obj, options?.name || 'SVG Shape');
-        obj.set('_userStrokeEnabled' as any, false);
-        obj.set('stroke' as any, 'transparent');
-        obj.set('strokeWidth' as any, 0);
-        obj.set('baseStrokeWidth' as any, 0);
-        obj.set('strokeDashArray' as any, null);
 
         const canvasW = this.dimensions.widthPx || 1063;
         const canvasH = this.dimensions.heightPx || 591;
@@ -13240,15 +13236,17 @@ export class CanvasManager {
         return;
       }
 
-      // If loadSVGFromURL didn't yield vector objects, fall back to high-DPI normalized image loader
-      await this.addImageFromUrl(safeUrl, { name: options?.name }, options);
     } catch (err) {
-      console.error('Failed to load SVG into canvas:', err);
-      try {
-        await this.addImageFromUrl(url, { name: options?.name }, options);
-      } catch {
-        // ignore
-      }
+      console.error('Failed to load SVG as editable vectors:', err);
+    }
+
+    const image = await this.addImageFromUrl(imageUrl, { name: options?.name }, {
+      left: options?.left,
+      top: options?.top,
+      skipFrameSlotting: true,
+    });
+    if (!image) {
+      throw new Error('Could not add this SVG. Check that the file is valid and accessible.');
     }
   }
 
@@ -13453,13 +13451,6 @@ export class CanvasManager {
       shape.set('recolourable' as any, metadata.recolourable !== false);
       shape.set('allowPhotoDrop' as any, false);
 
-      // The SVG may contain its own internal artwork strokes, but the
-      // editable Border/Stroke feature starts at None, Canva-style.
-      shape.set('_userStrokeEnabled' as any, false);
-      shape.set('stroke' as any, 'transparent');
-      shape.set('strokeWidth' as any, 0);
-      shape.set('baseStrokeWidth' as any, 0);
-      shape.set('strokeDashArray' as any, null);
 
       shape.set('sourceWidth' as any, naturalW);
       shape.set('sourceHeight' as any, naturalH);

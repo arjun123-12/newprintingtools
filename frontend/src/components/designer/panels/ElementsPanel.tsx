@@ -504,9 +504,8 @@ export const ElementsPanel: React.FC<ElementsPanelProps> = ({ canvasManager, onS
             recolourable: settings.recolourable !== false,
             allowPhotoDrop: settings.allowPhotoDrop !== false,
           });
-          if (added) {
-            rememberShape(asset.provider_asset_id || asset.id.replace('admin:', ''));
-          }
+          if (!added) throw new Error('Could not add this shape. Check that it contains supported SVG paths.');
+          rememberShape(asset.provider_asset_id || asset.id.replace('admin:', ''));
           return;
         }
 
@@ -756,8 +755,12 @@ export const ElementsPanel: React.FC<ElementsPanelProps> = ({ canvasManager, onS
   const handleUseShapeAsset = async (shape: DesignAsset) => {
     if (!canvasManager) return;
     const rawUrl = shape.file_url || (shape as any).asset_url;
-    if (!rawUrl) return;
+    if (!rawUrl) {
+      setError('This shape has no source file.');
+      return;
+    }
 
+    setError(null);
     setIsInserting(shape.id);
     try {
       const metadata = (typeof shape.metadata === 'object' ? shape.metadata : {}) || {};
@@ -778,11 +781,11 @@ export const ElementsPanel: React.FC<ElementsPanelProps> = ({ canvasManager, onS
         allowPhotoDrop: settings.allowPhotoDrop !== false,
       });
 
-      if (added) {
-        rememberShape(shape.id);
-      }
+      if (!added) throw new Error('Could not add this shape. Check that it contains supported SVG paths.');
+      rememberShape(shape.id);
     } catch (err) {
       console.error('Failed to add shape in ElementsPanel:', err);
+      setError(err instanceof Error ? err.message : 'Could not add this shape.');
     } finally {
       setIsInserting(null);
     }
