@@ -13379,6 +13379,21 @@ export class CanvasManager {
   ): Promise<FabricObject | null> {
     if (!this.canvas || !url) return null;
 
+    // Older Shapes records can contain raster artwork. Insert those as images.
+    if (/\.(?:png|jpe?g|webp|gif)(?:[?#]|$)/i.test(url)) {
+      return this.addImageFromUrl(url, {
+        name: metadata.name,
+        provider: metadata.provider,
+        providerAssetId: metadata.assetId,
+        sourceType: 'shape',
+        originalSrc: metadata.originalSrc || url,
+      }, {
+        left: metadata.left,
+        top: metadata.top,
+        skipFrameSlotting: true,
+      });
+    }
+
     this.enableSelectionMode();
 
     try {
