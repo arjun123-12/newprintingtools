@@ -82,79 +82,80 @@ export const EmployeeAttendanceBar: React.FC = () => {
     <>
       <div className="sticky top-0 z-20 w-full border-b border-slate-200 bg-white/95 px-4 py-2 backdrop-blur-xs shadow-2xs">
         <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
-          {/* Left: Attendance Status & Live Metrics */}
-          <div className="flex flex-wrap items-center gap-3">
-            {/* Status Indicator */}
-            <div
-              className={`inline-flex items-center gap-2 rounded-full border px-2.5 py-1 font-semibold ${statusConfig.badgeClass}`}
-              title="Attendance Status"
-            >
-              <span className="relative flex h-2 w-2">
-                <span className={`absolute inline-flex h-full w-full rounded-full opacity-75 ${statusConfig.dotClass}`} />
-                <span
-                  className={`relative inline-flex h-2 w-2 rounded-full ${
-                    status === 'active'
-                      ? 'bg-emerald-500'
-                      : status === 'idle'
-                      ? 'bg-amber-500'
-                      : status === 'on_break'
-                      ? 'bg-amber-600'
-                      : 'bg-slate-400'
-                  }`}
-                />
-              </span>
-              <span>{statusConfig.label}</span>
-            </div>
-
-            {/* Attendance Metrics */}
-            <div className="hidden sm:flex items-center gap-4 text-[11px] text-slate-600 font-medium">
-              {/* Login Time */}
-              <div className="flex items-center gap-1.5" title="Attendance Login Time">
-                <Clock className="h-3.5 w-3.5 text-slate-400" />
-                <span>
-                  Login:{' '}
-                  <strong className="text-slate-800 font-semibold">
-                    {attendance?.login_at
-                      ? new Date(attendance.login_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                      : '—'}
-                  </strong>
-                </span>
-              </div>
-
-              {/* Working time */}
-              <div className="flex items-center gap-1.5" title="Working time including idle time, excluding breaks">
-                <Timer className="h-3.5 w-3.5 text-slate-400" />
-                <span>
-                  Working:{' '}
-                  <strong className="text-slate-800 font-semibold">
-                    {isClockedIn ? formatTimer(workingDurationSeconds) : '—'}
-                  </strong>
-                </span>
-              </div>
-
-              {/* Total Break Duration */}
-              <div className="flex items-center gap-1.5" title="Total Break Duration">
-                <Coffee className="h-3.5 w-3.5 text-slate-400" />
-                <span>
-                  Breaks:{' '}
-                  <strong className="text-slate-800 font-semibold">
-                    {formatTimer(totalBreakSeconds)}
-                  </strong>
-                </span>
-              </div>
-            </div>
-
-            {/* Info notice */}
-            {isClockedIn && (
-              <span
-                className="hidden lg:inline-flex items-center gap-1 text-[11px] text-slate-500"
-                title="Only mouse movements and clicks are tracked to detect 2-minute inactivity. No keystrokes or screen captures."
+          {user.role !== 'staff' && (
+            <div className="flex flex-wrap items-center gap-3">
+              {/* Status Indicator */}
+              <div
+                className={`inline-flex items-center gap-2 rounded-full border px-2.5 py-1 font-semibold ${statusConfig.badgeClass}`}
+                title="Attendance Status"
               >
-                <Info className="h-3 w-3 text-slate-400" />
-                Activity tracking active
-              </span>
-            )}
-          </div>
+                <span className="relative flex h-2 w-2">
+                  <span className={`absolute inline-flex h-full w-full rounded-full opacity-75 ${statusConfig.dotClass}`} />
+                  <span
+                    className={`relative inline-flex h-2 w-2 rounded-full ${
+                      status === 'active'
+                        ? 'bg-emerald-500'
+                        : status === 'idle'
+                        ? 'bg-amber-500'
+                        : status === 'on_break'
+                        ? 'bg-amber-600'
+                        : 'bg-slate-400'
+                    }`}
+                  />
+                </span>
+                <span>{statusConfig.label}</span>
+              </div>
+
+              {/* Attendance Metrics */}
+              <div className="hidden sm:flex items-center gap-4 text-[11px] text-slate-600 font-medium">
+                {/* Login Time */}
+                <div className="flex items-center gap-1.5" title="Attendance Login Time">
+                  <Clock className="h-3.5 w-3.5 text-slate-400" />
+                  <span>
+                    Login:{' '}
+                    <strong className="text-slate-800 font-semibold">
+                      {attendance?.login_at
+                        ? new Date(attendance.login_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                        : '—'}
+                    </strong>
+                  </span>
+                </div>
+
+                {/* Working time */}
+                <div className="flex items-center gap-1.5" title="Working time including idle time, excluding breaks">
+                  <Timer className="h-3.5 w-3.5 text-slate-400" />
+                  <span>
+                    Working:{' '}
+                    <strong className="text-slate-800 font-semibold">
+                      {isClockedIn ? formatTimer(workingDurationSeconds) : '—'}
+                    </strong>
+                  </span>
+                </div>
+
+                {/* Total Break Duration */}
+                <div className="flex items-center gap-1.5" title="Total Break Duration">
+                  <Coffee className="h-3.5 w-3.5 text-slate-400" />
+                  <span>
+                    Breaks:{' '}
+                    <strong className="text-slate-800 font-semibold">
+                      {formatTimer(totalBreakSeconds)}
+                    </strong>
+                  </span>
+                </div>
+              </div>
+
+              {/* Info notice */}
+              {isClockedIn && (
+                <span
+                  className="hidden lg:inline-flex items-center gap-1 text-[11px] text-slate-500"
+                  title="Only mouse movements and clicks are tracked to detect 2-minute inactivity. No keystrokes or screen captures."
+                >
+                  <Info className="h-3 w-3 text-slate-400" />
+                  Activity tracking active
+                </span>
+              )}
+            </div>
+          )}
 
           {/* Right: Three Buttons in Exact Required Order: 1. Login, 2. Break, 3. Logout */}
           <div className="flex items-center gap-2">

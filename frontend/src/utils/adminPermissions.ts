@@ -178,6 +178,10 @@ export function canAccessSection(
     return true;
   }
 
+  if (permissionKey === 'attendance' && user.role === 'staff') {
+    return false;
+  }
+
   if (!user.permissions || !Array.isArray(user.permissions)) {
     return false;
   }
@@ -250,6 +254,9 @@ export function getRequiredPermissionForPath(pathname: string): string | 'super_
   }
   if (pathname === '/admin/reports' || pathname.startsWith('/admin/reports/')) {
     return 'reports';
+  }
+  if (pathname === '/admin/attendance' || pathname.startsWith('/admin/attendance/')) {
+    return 'attendance';
   }
   if (pathname === '/admin/settings' || pathname.startsWith('/admin/settings/')) {
     return 'settings';

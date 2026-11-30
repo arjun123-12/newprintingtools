@@ -47,6 +47,9 @@ class CheckAdminPermission
 
         // Check if user has ANY of the required permissions
         foreach ($permissions as $permission) {
+            if ($permission === 'attendance' && $user->isStaff()) {
+                continue;
+            }
             if ($user->hasPermission($permission)) {
                 return $next($request);
             }
