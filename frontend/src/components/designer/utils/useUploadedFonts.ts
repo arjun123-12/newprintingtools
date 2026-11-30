@@ -2,7 +2,7 @@
 
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { useEffect, useMemo } from 'react';
-import { designAssetService } from '@/services/designAssetService';
+import { designAssetService, type DesignAsset } from '@/services/designAssetService';
 import { formatImageUrl, getProxiedImageUrl } from '@/utils/imageUrl';
 import type { FontFamilyItem } from './fonts';
 
@@ -10,6 +10,16 @@ export type UploadedFont = FontFamilyItem & { fontUrl: string; weight: string | 
 
 export function fontFamilyKey(value: string): string {
   return value.split(',')[0].replace(/['"]/g, '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+const fontFileExtension = /\.(?:ttf|otf|woff2?|eot)(?:[?#]|$)/i;
+
+export function hasUploadedFontFile(asset: DesignAsset): boolean {
+  return [asset.file_path, asset.file_url].some((path) => path && fontFileExtension.test(path));
+}
+
+export function isTextStyleAsset(asset: DesignAsset): boolean {
+  return !hasUploadedFontFile(asset) && !asset.metadata?.fontFileName;
 }
 
 const previewFaces = new Set<string>();
@@ -29,6 +39,7 @@ export function useUploadedFonts(enabled = true) {
     const list = new Map<string, UploadedFont>();
     for (const page of query.data?.pages ?? []) {
       for (const asset of page.data ?? []) {
+        if (!hasUploadedFontFile(asset)) continue;
         const config = asset.fabric_json || {};
         const styleConfig = asset.metadata?.textStyle || {};
         const family = String(config.fontFamily || styleConfig.fontFamily || asset.metadata?.fontFamily || asset.name);

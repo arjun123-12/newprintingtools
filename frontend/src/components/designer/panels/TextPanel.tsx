@@ -7,7 +7,7 @@ import { SelectedObjectState } from '@/types/designer';
 import { DesignAsset, DesignAssetCategory, designAssetService } from '@/services/designAssetService';
 import { LoadingState, EmptyState } from '@/components/admin/shared';
 import { POPULAR_FONTS, loadCustomFont, loadFont } from '../utils/fonts';
-import { useUploadedFonts } from '../utils/useUploadedFonts';
+import { isTextStyleAsset, useUploadedFonts } from '../utils/useUploadedFonts';
 import type { FontFamilyItem } from '../utils/fonts';
 import { formatImageUrl, getProxiedImageUrl } from '@/utils/imageUrl';
 
@@ -264,7 +264,7 @@ export const TextPanel: React.FC<TextPanelProps> = ({
           designAssetService.getPublicAssets({ asset_type: 'text', font_files: 0, per_page: TEXT_PRESETS_PAGE_SIZE, page: 1 }),
           designAssetService.getPublicCategories('text'),
         ]);
-        const nextPresets = extractResponseArray<DesignAsset>(firstAssetsPage);
+        const nextPresets = extractResponseArray<DesignAsset>(firstAssetsPage).filter(isTextStyleAsset);
         const lastPage = Math.max(1, Number((firstAssetsPage as any)?.last_page) || 1);
         const nextCategories = extractResponseArray<DesignAssetCategory>(catsRes)
           .filter(
@@ -297,7 +297,7 @@ export const TextPanel: React.FC<TextPanelProps> = ({
         per_page: TEXT_PRESETS_PAGE_SIZE,
         page: nextPage,
       });
-      const nextPresets = extractResponseArray<DesignAsset>(response);
+      const nextPresets = extractResponseArray<DesignAsset>(response).filter(isTextStyleAsset);
       setPresets((current) => {
         const existingIds = new Set(current.map((preset) => preset.id));
         return [...current, ...nextPresets.filter((preset) => !existingIds.has(preset.id))];
