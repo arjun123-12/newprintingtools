@@ -5,8 +5,6 @@ import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import {
   Layers,
-  Palette,
-  ArrowRight,
   ArrowLeft,
   Sparkles,
   Loader2,
@@ -34,13 +32,6 @@ interface ProductItem {
     name: string;
     slug?: string;
   };
-  description?: string;
-  starting_price?: number | string;
-  base_price?: number | string;
-  sale_price?: number | string;
-  display_price?: number | string;
-  price?: number | string;
-  is_custom_design_enabled?: boolean;
   images?: { id: string; url: string; is_primary?: boolean }[];
 }
 
@@ -79,14 +70,6 @@ export default function CategoryDetailPage({ params }: CategoryDetailPageProps) 
   });
   const category = data?.category ?? null;
   const products = data?.products ?? [];
-  const cardColors = [
-    ['#eee1fa', '#c5a3ef'],
-    ['#dcf7eb', '#88cfab'],
-    ['#fff0d0', '#eed08a'],
-    ['#e0f5f8', '#9ad6dd'],
-    ['#f9e5f3', '#e2a5d6'],
-    ['#ffe7da', '#efa989'],
-  ];
   const error = isError ? 'Could not load category products. Please try again.' : null;
 
   const categoryTitle =
@@ -199,97 +182,45 @@ export default function CategoryDetailPage({ params }: CategoryDetailPageProps) 
           </div>
         </div>
       ) : (
-        <div className="space-y-6">
-          <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-            <h2 className="text-lg font-bold text-slate-900">
-              Available Products ({products.length})
-            </h2>
-            <span className="text-xs text-slate-400">All prices inc. GST</span>
-          </div>
-
-          <div
-            aria-label="Available products"
-            className={`grid grid-flow-col auto-cols-[min(78vw,230px)] gap-4 overflow-x-auto pb-3 sm:auto-cols-[230px] ${products.length > 4 ? 'grid-rows-2' : 'grid-rows-1'}`}
-          >
-            {products.map((product, index) => {
-              const primaryImg =
-                product.images?.find((img) => img.is_primary)?.url || product.images?.[0]?.url;
-              const [surface, accent] = cardColors[index % cardColors.length];
-              const catLabel = product.category?.name || product.category_name || categoryTitle;
+        <section aria-labelledby="category-products" className="space-y-4">
+          <h2 id="category-products" className="text-xl font-semibold tracking-tight text-slate-900">
+            Browse products
+          </h2>
+          <ul className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 lg:grid-cols-4 lg:gap-x-6">
+            {products.map((product) => {
+              const primaryImage =
+                product.images?.find((image) => image.is_primary)?.url || product.images?.[0]?.url;
 
               return (
-                <div
-                  key={product.id}
-                  className="group flex min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white transition-shadow hover:shadow-md"
-                >
-                  <div
-                    className="relative flex min-h-[76px] items-center overflow-hidden px-3 py-2"
-                    style={{ backgroundColor: surface }}
+                <li key={product.id} className="min-w-0">
+                  <Link
+                    href={`/products/${encodeURIComponent(product.slug)}`}
+                    aria-label={`Browse templates for ${product.name}`}
+                    className="group block h-full rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-violet-600"
                   >
-                    <div className="relative z-10 max-w-[58%]">
-                      <h3 className="line-clamp-2 text-sm font-semibold leading-tight text-slate-900">{product.name}</h3>
-                      <p className="mt-1 truncate text-[10px] text-slate-600">{catLabel}</p>
-                    </div>
-                    <div aria-hidden="true" className="absolute -bottom-1 right-2 h-14 w-[78px] -rotate-6 rounded-md opacity-80" style={{ backgroundColor: accent }} />
-                    <div aria-hidden="true" className="absolute -bottom-1 right-1 flex h-[60px] w-[76px] rotate-[7deg] items-center justify-center overflow-hidden rounded-md bg-white p-1 shadow-md transition-transform group-hover:rotate-3">
-                      {primaryImg ? (
+                    <div className="flex aspect-[4/3] items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-100 p-3 transition group-hover:border-violet-300 group-hover:shadow-md sm:p-5">
+                      {primaryImage ? (
                         /* eslint-disable-next-line @next/next/no-img-element */
-                        <img src={primaryImg} alt="" className="h-full w-full object-contain" loading="lazy" decoding="async" />
+                        <img
+                          src={primaryImage}
+                          alt=""
+                          className="h-full w-full object-contain transition-transform motion-safe:group-hover:scale-105"
+                          loading="lazy"
+                          decoding="async"
+                        />
                       ) : (
-                        <div className="flex h-full w-full items-center justify-center rounded" style={{ backgroundColor: accent }}>
-                          <Layers className="h-6 w-6 text-slate-700" />
-                        </div>
+                        <Layers aria-hidden="true" className="h-9 w-9 text-slate-400" />
                       )}
                     </div>
-                  </div>
-
-                  <div className="flex flex-1 flex-col justify-between space-y-2 px-3 py-2.5">
-                    <div>
-                      <p className="text-xs text-slate-500 line-clamp-2 leading-relaxed">
-                        {product.description ||
-                          'Full-color high-resolution offset and digital commercial printing with fast dispatch.'}
-                      </p>
-                    </div>
-
-                    <div className="space-y-2 border-t border-slate-100 pt-2">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[11px] text-slate-400">Starting from</span>
-                        {(() => {
-                          const rawPrice = product.starting_price ?? product.sale_price ?? product.base_price ?? product.display_price ?? product.price ?? 0;
-                          const priceNum = Number(rawPrice) || 0;
-                          return (
-                            <span className="text-base font-extrabold text-slate-900">
-                              ${priceNum.toFixed(2)}{' '}
-                              <span className="text-[10px] font-normal text-slate-400">inc GST</span>
-                            </span>
-                          );
-                        })()}
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2">
-                        <Link
-                          href={`/products/${product.slug}`}
-                          className="py-2 px-2 rounded-lg border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold text-[11px] flex items-center justify-center gap-1 transition text-center"
-                        >
-                          <span className="truncate">Templates</span>
-                          <ArrowRight className="w-3 h-3 shrink-0" />
-                        </Link>
-
-                        <Link
-                          href={`/design/${product.id}`}
-                          className="py-2 px-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-semibold text-[11px] flex items-center justify-center gap-1 shadow-2xs transition text-center"
-                        >
-                          <Palette className="w-3 h-3 shrink-0" />
-                          <span className="truncate">Design</span>
-                        </Link>
-                      </div>
-                    </div>
-                  </div>
-                </div>
+                    <h3 className="mt-2.5 break-words text-sm font-semibold text-slate-900 group-hover:text-violet-700">
+                      {product.name}
+                    </h3>
+                  </Link>
+                </li>
               );
             })}
-          </div>
-        </div>
+          </ul>
+        </section>
       )}
     </div>
   );
