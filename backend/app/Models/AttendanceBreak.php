@@ -8,6 +8,11 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class AttendanceBreak extends Model
 {
+    public function elapsedSecondsAt(\DateTimeInterface $end): int
+    {
+        return max(0, $end->getTimestamp() - $this->started_at->getTimestamp());
+    }
+
     use HasFactory;
 
     protected $fillable = [

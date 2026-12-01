@@ -110,6 +110,6 @@ class Attendance extends Model
         }
 
         $end = $this->logout_at ?: now();
-        return max(0, $end->diffInSeconds($this->login_at));
+        return max(0, $end->getTimestamp() - $this->login_at->getTimestamp());
     }
 }

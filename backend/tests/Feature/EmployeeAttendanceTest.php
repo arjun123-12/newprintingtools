@@ -137,6 +137,7 @@ class EmployeeAttendanceTest extends TestCase
 
     public function test_break_lifecycle_and_inactivity_pause(): void
     {
+        $this->freezeSecond();
         $token = $this->staffUser->createToken('test', ['*'])->plainTextToken;
 
         $this->withHeader('Authorization', "Bearer {$token}")
@@ -166,14 +167,21 @@ class EmployeeAttendanceTest extends TestCase
         $this->assertEquals(0, $attendance->active_seconds, 'Active seconds must not increment while on break');
         $this->assertEquals(Attendance::STATUS_ON_BREAK, $attendance->status);
 
+        $this->travel(90)->seconds();
+
         // End break
         $resEnd = $this->withHeader('Authorization', "Bearer {$token}")
             ->postJson('/api/v1/attendance/break/end');
-        $resEnd->assertStatus(200);
+        $resEnd->assertOk()->assertJsonPath('data.attendance.break_seconds', 90);
 
         $attendance->refresh();
         $this->assertEquals(Attendance::STATUS_ACTIVE, $attendance->status);
         $this->assertNull($attendance->activeBreak);
+        $this->assertDatabaseHas('attendance_breaks', [
+            'attendance_id' => $attendance->id,
+            'duration_seconds' => 90,
+        ]);
+        $this->travelBack();
     }
 
     public function test_attendance_logout_does_not_revoke_account_auth(): void

@@ -13,15 +13,12 @@ use Illuminate\Support\Facades\DB;
 class AttendanceService
 {
     /**
-     * Get currently active/open attendance session for the employee for today, if any exists.
+     * Get currently active/open attendance session for the employee, if any exists.
      * Does NOT automatically create an attendance session.
      */
     public function getCurrentAttendance(User $user): ?Attendance
     {
-        $today = Carbon::today()->toDateString();
-
         $attendance = Attendance::where('user_id', $user->id)
-            ->where('date', $today)
             ->whereNull('logout_at')
             ->latest('id')
             ->first();
@@ -39,10 +36,10 @@ class AttendanceService
         $today = Carbon::today()->toDateString();
 
         return DB::transaction(function () use ($user, $today, $ip, $userAgent) {
-            // Check for existing open attendance for today
+            // Check for an existing open attendance
             $attendance = Attendance::where('user_id', $user->id)
-                ->where('date', $today)
                 ->whereNull('logout_at')
+                ->latest('id')
                 ->lockForUpdate()
                 ->first();
 
@@ -93,12 +90,10 @@ class AttendanceService
         int $idleSecondsDelta = 0,
         ?string $status = null
     ): ?Attendance {
-        $today = Carbon::today()->toDateString();
-
-        return DB::transaction(function () use ($user, $today, $activeSecondsDelta, $idleSecondsDelta, $status) {
+        return DB::transaction(function () use ($user, $activeSecondsDelta, $idleSecondsDelta, $status) {
             $attendance = Attendance::where('user_id', $user->id)
-                ->where('date', $today)
                 ->whereNull('logout_at')
+                ->latest('id')
                 ->lockForUpdate()
                 ->first();
 
@@ -143,12 +138,10 @@ class AttendanceService
             throw new \InvalidArgumentException("Invalid attendance status: {$status}");
         }
 
-        $today = Carbon::today()->toDateString();
-
-        return DB::transaction(function () use ($user, $today, $status) {
+        return DB::transaction(function () use ($user, $status) {
             $attendance = Attendance::where('user_id', $user->id)
-                ->where('date', $today)
                 ->whereNull('logout_at')
+                ->latest('id')
                 ->lockForUpdate()
                 ->first();
 
@@ -174,12 +167,10 @@ class AttendanceService
      */
     public function startBreak(User $user): AttendanceBreak
     {
-        $today = Carbon::today()->toDateString();
-
-        return DB::transaction(function () use ($user, $today) {
+        return DB::transaction(function () use ($user) {
             $attendance = Attendance::where('user_id', $user->id)
-                ->where('date', $today)
                 ->whereNull('logout_at')
+                ->latest('id')
                 ->lockForUpdate()
                 ->first();
 
@@ -217,12 +208,10 @@ class AttendanceService
      */
     public function endBreak(User $user): Attendance
     {
-        $today = Carbon::today()->toDateString();
-
-        return DB::transaction(function () use ($user, $today) {
+        return DB::transaction(function () use ($user) {
             $attendance = Attendance::where('user_id', $user->id)
-                ->where('date', $today)
                 ->whereNull('logout_at')
+                ->latest('id')
                 ->lockForUpdate()
                 ->first();
 
@@ -238,7 +227,7 @@ class AttendanceService
             $totalNewBreakSeconds = 0;
 
             foreach ($openBreaks as $break) {
-                $duration = max(0, $now->diffInSeconds($break->started_at));
+                $duration = $break->elapsedSecondsAt($now);
                 $break->ended_at = $now;
                 $break->duration_seconds = $duration;
                 $break->save();
@@ -280,7 +269,7 @@ class AttendanceService
                 ->get();
 
             foreach ($openBreaks as $break) {
-                $duration = max(0, $now->diffInSeconds($break->started_at));
+                $duration = $break->elapsedSecondsAt($now);
                 $break->ended_at = $now;
                 $break->duration_seconds = $duration;
                 $break->save();
@@ -302,7 +291,7 @@ class AttendanceService
      */
     public function getAdminAttendances(array $filters = []): LengthAwarePaginator
     {
-        $query = Attendance::with(['user:id,name,email,role,is_super_admin', 'activeBreak'])
+        $query = Attendance::with(['user:id,name,email,role,is_super_admin', 'activeBreak', 'breaks'])
             ->orderBy('date', 'desc')
             ->orderBy('login_at', 'desc');
 
@@ -333,6 +322,7 @@ class AttendanceService
 
             if ($status === 'disconnected') {
                 $query->whereNull('logout_at')
+                    ->whereNotIn('status', [Attendance::STATUS_ON_BREAK, Attendance::STATUS_LOGGED_OUT])
                     ->where(function ($q) use ($staleThreshold) {
                         $q->whereNull('last_heartbeat_at')
                             ->orWhere('last_heartbeat_at', '<', $staleThreshold);
@@ -344,8 +334,7 @@ class AttendanceService
                 });
             } elseif ($status === Attendance::STATUS_ON_BREAK) {
                 $query->whereNull('logout_at')
-                    ->where('status', Attendance::STATUS_ON_BREAK)
-                    ->where('last_heartbeat_at', '>=', $staleThreshold);
+                    ->where('status', Attendance::STATUS_ON_BREAK);
             } elseif ($status === Attendance::STATUS_IDLE) {
                 $query->whereNull('logout_at')
                     ->where('status', Attendance::STATUS_IDLE)
@@ -359,7 +348,23 @@ class AttendanceService
 
         $perPage = min(max(5, (int) ($filters['per_page'] ?? 15)), 100);
 
-        return $query->paginate($perPage);
+        $now = now();
+
+        return $query->paginate($perPage)->through(function (Attendance $attendance) use ($now) {
+            $completedSeconds = 0;
+            $runningSeconds = 0;
+            foreach ($attendance->breaks as $break) {
+                if ($break->ended_at) {
+                    $completedSeconds += $break->elapsedSecondsAt($break->ended_at);
+                } elseif (!$attendance->logout_at) {
+                    $runningSeconds += $break->elapsedSecondsAt($now);
+                }
+            }
+
+            $attendance->break_seconds = max($attendance->break_seconds, $completedSeconds) + $runningSeconds;
+
+            return $attendance->makeHidden('breaks');
+        });
     }
 
     /**

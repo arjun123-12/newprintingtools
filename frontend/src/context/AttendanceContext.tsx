@@ -169,6 +169,8 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
         const curBreak: AttendanceBreakRecord | null = response.data.data?.active_break ?? null;
 
         if (!att || att.logout_at || att.status === 'logged_out') {
+          accumulatedActiveDeltaRef.current = 0;
+          accumulatedIdleDeltaRef.current = 0;
           setAttendance(att);
           setStatus('logged_out');
           statusRef.current = 'logged_out';
@@ -267,7 +269,9 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
         accumulatedIdleDeltaRef.current = 0;
 
         if (response.data.data?.attendance) {
-          setAttendance(response.data.data.attendance);
+          const closedAttendance: AttendanceRecord = response.data.data.attendance;
+          setAttendance(closedAttendance);
+          setTotalBreakSeconds(closedAttendance.break_seconds);
         }
 
         broadcast({ type: 'ATTENDANCE_LOGOUT' });
@@ -366,9 +370,11 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
             setStatus('logged_out');
             setActiveBreak(null);
             setCurrentBreakDurationSeconds(0);
+            accumulatedActiveDeltaRef.current = 0;
+            accumulatedIdleDeltaRef.current = 0;
             break;
           case 'RESUME_ACTIVE':
-            if (statusRef.current !== 'logged_out') {
+            if (statusRef.current === 'active' || statusRef.current === 'idle') {
               statusRef.current = 'active';
               setStatus('active');
               if (data.payload?.timestamp) {
@@ -426,7 +432,7 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
     // Activity detector (throttled mousemove to 5s, click immediate)
     const registerActivity = (now: number) => {
       // Activity tracking only runs after Clock In!
-      if (statusRef.current === 'logged_out') return;
+      if (statusRef.current !== 'active' && statusRef.current !== 'idle') return;
 
       lastActivityRef.current = now;
       try {
