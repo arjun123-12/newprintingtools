@@ -44,8 +44,8 @@ export default function CartPage() {
     void load();
   }, [fetchCart]);
 
-  const handleUpdateQuantity = async (itemId: string, currentQty: number, delta: number) => {
-    const newQty = Math.max(1, currentQty + delta);
+  const handleUpdateQuantity = async (itemId: string, currentQty: number, delta: number, minimum: number) => {
+    const newQty = Math.min(100000, Math.max(minimum, currentQty + delta));
     if (newQty === currentQty) return;
 
     setUpdatingItemId(itemId);
@@ -170,6 +170,8 @@ export default function CartPage() {
               const artworkName = item.artwork?.name || item.selected_options?.artwork_name || 'Customer Artwork';
               const artworkThumbnail = item.artwork?.thumbnail_url;
               const isUpdating = updatingItemId === item.id;
+              const minimum = item.min_quantity ?? 1;
+              const step = item.quantity_step ?? 50;
 
               return (
                 <div
@@ -247,25 +249,27 @@ export default function CartPage() {
                   {/* Quantity and Price */}
                   <div className="flex sm:flex-col items-center sm:items-end justify-between sm:justify-center gap-3 w-full sm:w-auto pt-3 sm:pt-0 border-t sm:border-t-0 border-slate-100">
                     <div className="flex items-center border border-slate-300 rounded-xl bg-slate-50 overflow-hidden shadow-2xs">
-                      <button
+                      {!item.fixed_quantity && <button
                         type="button"
-                        onClick={() => handleUpdateQuantity(item.id, item.quantity, -50)}
-                        disabled={isUpdating || item.quantity <= 50}
+                        aria-label={`Decrease quantity for ${productName}`}
+                        onClick={() => handleUpdateQuantity(item.id, item.quantity, -step, minimum)}
+                        disabled={isUpdating || item.quantity <= minimum}
                         className="px-2.5 py-1 text-slate-600 hover:bg-slate-200 transition disabled:opacity-30"
                       >
                         <Minus className="w-3.5 h-3.5" />
-                      </button>
+                      </button>}
                       <span className="px-3 text-xs font-bold text-slate-800 min-w-[3rem] text-center">
-                        {isUpdating ? <Loader2 className="w-3 h-3 animate-spin mx-auto" /> : item.quantity}
+                        {isUpdating ? <Loader2 className="w-3 h-3 animate-spin mx-auto" /> : item.fixed_quantity ? `${item.quantity} per package` : item.quantity}
                       </span>
-                      <button
+                      {!item.fixed_quantity && <button
                         type="button"
-                        onClick={() => handleUpdateQuantity(item.id, item.quantity, 50)}
-                        disabled={isUpdating}
+                        aria-label={`Increase quantity for ${productName}`}
+                        onClick={() => handleUpdateQuantity(item.id, item.quantity, step, minimum)}
+                        disabled={isUpdating || item.quantity >= 100000}
                         className="px-2.5 py-1 text-slate-600 hover:bg-slate-200 transition disabled:opacity-30"
                       >
                         <Plus className="w-3.5 h-3.5" />
-                      </button>
+                      </button>}
                     </div>
 
                     <div className="text-right hidden sm:block">

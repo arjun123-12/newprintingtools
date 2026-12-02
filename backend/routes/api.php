@@ -198,12 +198,12 @@ Route::prefix('products')->group(function () {
     Route::get('/', [
         App\Http\Controllers\Api\V1\Admin\Products\ProductController::class,
         'index',
-    ]);
+    ])->defaults('publicCatalog', true);
 
     Route::get('/{id}', [
         App\Http\Controllers\Api\V1\Admin\Products\ProductController::class,
         'show',
-    ]);
+    ])->defaults('publicCatalog', true);
 });
 
 // Categories

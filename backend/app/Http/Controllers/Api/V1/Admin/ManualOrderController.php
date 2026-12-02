@@ -489,6 +489,7 @@ class ManualOrderController extends Controller
             'labels.*' => ['nullable', 'string'],
             'version' => ['nullable', 'integer', 'min:1'],
             'order_item_id' => ['nullable', 'string'],
+            'production_days' => ['nullable', 'integer', 'between:1,60'],
         ]);
 
         try {
@@ -498,7 +499,8 @@ class ManualOrderController extends Controller
                 $request->file('files'),
                 $request->input('version'),
                 $request->input('order_item_id'),
-                $request->input('labels', [])
+                $request->input('labels', []),
+                $request->filled('production_days') ? $request->integer('production_days') : null,
             );
 
             return response()->json([

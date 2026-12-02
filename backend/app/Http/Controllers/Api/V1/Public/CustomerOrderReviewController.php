@@ -146,14 +146,18 @@ class CustomerOrderReviewController extends Controller
         $selectedTemplateId = data_get($primaryItem?->options_snapshot, 'template_id')
             ?: $artwork?->template_id
             ?: $artwork?->design_template_id;
-        $selectedTemplate = $selectedTemplateId
-            ? DesignTemplate::query()
-                ->select([
-                    'id', 'name', 'thumbnail_url',
-                    'width_mm', 'height_mm', 'bleed_mm', 'safe_area_mm',
-                ])
-                ->find($selectedTemplateId)
-            : null;
+        $templateIds = $order->items->toBase()
+            ->map(fn ($item) => data_get($item->options_snapshot, 'template_id') ?: $item->artwork?->template_id ?: $item->artwork?->design_template_id)
+            ->merge($order->artworks->map(fn ($artwork) => $artwork->template_id ?: $artwork->design_template_id))
+            ->push($selectedTemplateId)
+            ->filter(fn ($id) => is_string($id) && $id !== '')
+            ->unique()
+            ->values();
+        $linkedTemplates = $templateIds->isEmpty() ? collect() : DesignTemplate::query()
+            ->whereKey($templateIds->all())
+            ->get(['id', 'name', 'thumbnail_url', 'width_mm', 'height_mm', 'bleed_mm', 'safe_area_mm', 'created_at'])
+            ->keyBy('id');
+        $selectedTemplate = $selectedTemplateId ? $linkedTemplates->get($selectedTemplateId) : null;
         $templateThumbnail = $selectedTemplate?->thumbnail_url
             ?: data_get($primaryItem?->options_snapshot, 'template_thumbnail_url');
         $versions = $artwork ? $artwork->versions : collect();
@@ -454,6 +458,14 @@ class CustomerOrderReviewController extends Controller
                     ],
                     'is_approved' => (bool) ($order->approved_proof_version === $currentVersionNum),
                     'approved_at' => $order->proof_approved_at?->toIso8601String(),
+                    'templates' => $templateIds->map(fn ($id) => $linkedTemplates->get($id))
+                        ->filter(fn ($template) => $template?->created_at !== null)
+                        ->map(fn ($template) => [
+                            'id' => $template->id,
+                            'name' => $template->name,
+                            'created_at' => $template->created_at->toIso8601String(),
+                        ])
+                        ->values(),
                     'versions' => $versions->map(function ($ver) use ($order, $currentVersionNum) {
                         $versionPreview = $ver->version_number === $currentVersionNum && $ver->storage_path
                             ? \App\Services\Order\ManualOrderService::ensureCustomerProofPreview(

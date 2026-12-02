@@ -16,7 +16,7 @@ export const ProductAttributes: React.FC<ProductAttributesProps> = ({
   setFormData,
 }) => {
   const quantityBreaks = formData.pricing_tiers?.length > 0
-    ? formData.pricing_tiers.map((t) => t.minQuantity)
+    ? formData.pricing_tiers.map((t) => t.minQuantity).filter((quantity): quantity is number => typeof quantity === 'number' && quantity > 0)
     : [100, 250, 500, 1000, 2000];
 
   return (
@@ -38,7 +38,7 @@ export const ProductAttributes: React.FC<ProductAttributesProps> = ({
         <div className="lg:col-span-1 self-start sticky top-6 z-10">
           <FrontendOptionPreview
             productName={formData.name}
-            basePrice={formData.base_price}
+            basePrice={formData.base_price === '' ? undefined : formData.base_price}
             attributes={formData.attributes}
             quantityBreaks={quantityBreaks}
             foldingPricing={formData.folding_pricing}

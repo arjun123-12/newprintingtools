@@ -4,6 +4,7 @@ namespace Database\Seeders;
 
 use App\Enums\ProductType;
 use App\Models\Category;
+use App\Models\DesignTemplate;
 use App\Models\PricingMatrix;
 use App\Models\Product;
 use App\Models\ProductAttribute;
@@ -11,9 +12,18 @@ use App\Models\ProductAttributeValue;
 use App\Models\ProductPrintArea;
 use App\Models\ProductSide;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\DB;
 
 class ProductCatalogSeeder extends Seeder
 {
+    private const ROLL_LABEL_TIERS = [
+        ['qty' => 250, 'unit' => 0.35, 'setup' => 20.00],
+        ['qty' => 500, 'unit' => 0.22, 'setup' => 20.00],
+        ['qty' => 1000, 'unit' => 0.14, 'setup' => 15.00],
+        ['qty' => 2500, 'unit' => 0.08, 'setup' => 0.00],
+        ['qty' => 5000, 'unit' => 0.05, 'setup' => 0.00],
+    ];
+
     public function run(): void
     {
         $cardsCat = Category::where('slug', 'business-cards')->first();
@@ -658,12 +668,14 @@ class ProductCatalogSeeder extends Seeder
         // =========================================================================
         if ($stickersCat) {
             // 12. Custom Die-Cut Vinyl Stickers
-            $this->seedProduct(
+            $sticker = $this->seedProduct(
                 category: $stickersCat,
                 productData: [
                     'name' => 'Custom Die-Cut Vinyl Stickers',
                     'slug' => 'custom-die-cut-vinyl-stickers',
                     'sku' => 'STK-DIECUT-VINYL',
+                    'printing_pricing' => ['mode' => 'quantity', 'enabled' => false, 'options' => []],
+                    'artwork_module' => ['enabled' => true, 'type' => 'sticker', 'shape' => 'circle', 'cut_line_color' => '#ef4444'],
                     'short_description' => 'Precision contour-cut individual stickers on heavy waterproof vinyl.',
                     'description' => 'Cut precisely around the contour of your design. Printed on high-grade 100µm monomeric vinyl with UV barrier laminate for dishwashers, cars, and laptops.',
                     'product_type' => ProductType::STANDARD_PRINT,
@@ -711,14 +723,17 @@ class ProductCatalogSeeder extends Seeder
                     ['qty' => 1000, 'unit' => 0.15, 'setup' => 0.00],
                 ]
             );
+            $this->seedRoundStickerTemplate($sticker);
 
             // 13. Gloss Product Packaging Roll Labels
-            $this->seedProduct(
+            $label = $this->seedProduct(
                 category: $stickersCat,
                 productData: [
                     'name' => 'Gloss Product Packaging Roll Labels',
                     'slug' => 'product-packaging-roll-labels',
                     'sku' => 'LBL-ROLL-GLOSS',
+                    'printing_pricing' => ['mode' => 'quantity', 'enabled' => false, 'options' => []],
+                    'artwork_module' => ['enabled' => true, 'type' => 'label', 'shape' => 'circle', 'cut_line_color' => '#ef4444'],
                     'short_description' => 'Machine-ready roll labels for beverage bottles, cosmetic jars, and candle boxes.',
                     'description' => 'Supplied on convenient cardboard cores ready for machine applicators or fast hand labeling. Smudge-proof gloss BOPP synthetic material with permanent adhesive.',
                     'product_type' => ProductType::STANDARD_PRINT,
@@ -769,14 +784,10 @@ class ProductCatalogSeeder extends Seeder
                         ],
                     ],
                 ],
-                quantityBreaks: [
-                    ['qty' => 250, 'unit' => 0.35, 'setup' => 20.00],
-                    ['qty' => 500, 'unit' => 0.22, 'setup' => 20.00],
-                    ['qty' => 1000, 'unit' => 0.14, 'setup' => 15.00],
-                    ['qty' => 2500, 'unit' => 0.08, 'setup' => 0.00],
-                    ['qty' => 5000, 'unit' => 0.05, 'setup' => 0.00],
-                ]
+                quantityBreaks: self::ROLL_LABEL_TIERS,
             );
+            $this->seedStickerLabelTemplate($label, 'Botanical Round Label', 'botanical-round-label', ['BOTANICAL', 'SMALL BATCH'], '#164e43', '#e7efd4');
+            $this->seedRoundedSquareLabels($stickersCat);
 
             // 14. Outdoor Bumper & Window Vinyl Decals
             $this->seedProduct(
@@ -1008,6 +1019,136 @@ class ProductCatalogSeeder extends Seeder
     /**
      * Helper to seed a complete product with sides, print areas, attributes, and quantity breaks.
      */
+    public function seedRoundedSquareLabels(Category $category): void
+    {
+        foreach (['rounded_rectangle' => 'Rounded Corner', 'rectangle' => 'Square'] as $shape => $label) {
+            $style = $shape === 'rectangle' ? 'square' : 'rounded-corner';
+            foreach ([4, 5, 6, 7, 10] as $sizeCm) {
+                $sizeMm = $sizeCm * 10;
+                $size = "{$sizeCm} × {$sizeCm} cm";
+                $slug = "{$style}-labels-{$sizeCm}x{$sizeCm}-cm";
+                DB::transaction(function () use ($category, $shape, $label, $style, $size, $sizeMm, $slug) {
+                    $product = Product::where('slug', $slug)->lockForUpdate()->first();
+                    if (!$product) {
+                        $product = $this->seedProduct(
+                            category: $category,
+                            productData: [
+                                'name' => "{$label} Labels – {$size}",
+                                'slug' => $slug,
+                                'sku' => 'LBL-' . strtoupper($style) . "-{$sizeMm}",
+                                'short_description' => "{$label} labels with a finished size of {$size}.",
+                                'product_type' => ProductType::STANDARD_PRINT,
+                                'status' => 'draft',
+                                'is_active' => false,
+                                'allow_custom_design' => true,
+                                'allow_customer_upload' => true,
+                                'print_sides' => 'front',
+                                'width_mm' => $sizeMm,
+                                'height_mm' => $sizeMm,
+                                'margin_mm' => 2,
+                                'bleed_mm' => 2,
+                                'safe_area_mm' => 2,
+                                'printing_pricing' => ['mode' => 'quantity', 'enabled' => false, 'options' => []],
+                                'artwork_module' => ['enabled' => true, 'type' => 'label', 'shape' => $shape, 'cut_line_color' => '#ef4444'],
+                                'featured_image_url' => "/catalog-templates/{$style}-label.png",
+                            ],
+                            sides: [[
+                                'name' => 'Label Face', 'type' => 'front',
+                                'width_mm' => $sizeMm, 'height_mm' => $sizeMm,
+                                'bleed_mm' => 2, 'safe_zone_mm' => 2,
+                            ]],
+                        );
+                    }
+
+                    // Use the roll-label unit rates, with a floor of 75% of the 50 mm rate.
+                    $needsPricing = !$product->is_active && $product->status === 'draft'
+                        && $product->base_price === null && !$product->pricingMatrices()->exists();
+                    if ($needsPricing) {
+                        $factor = max(0.75, ($sizeMm / 50) ** 2);
+                        $tiers = array_map(fn (array $tier) => array_replace($tier, [
+                            'unit' => round($tier['unit'] * $factor, 4),
+                            'setup' => 0.0,
+                        ]), self::ROLL_LABEL_TIERS);
+                        $this->seedPricingMatrices($product, $tiers);
+                        $product->update([
+                            'base_price' => round($tiers[0]['unit'], 2),
+                            'min_quantity' => $tiers[0]['qty'],
+                            'status' => 'published',
+                            'is_active' => true,
+                        ]);
+                    }
+
+                    $template = $this->seedStickerLabelTemplate(
+                        $product, "{$label} Label Starter – {$size}", "{$style}-label",
+                        ['YOUR BRAND', 'PRODUCT LABEL'], '#164e43', '#e7efd4',
+                    );
+                    if ($needsPricing && !$template->is_active) {
+                        $template->update(['is_active' => true]);
+                    }
+                });
+            }
+        }
+    }
+
+    public function seedRoundStickerTemplate(Product $product): DesignTemplate
+    {
+        return $this->seedStickerLabelTemplate(
+            $product, 'Studio Badge Sticker', 'studio-badge-sticker', ['STUDIO', 'MADE WITH CARE'], '#0f3241', '#e2bf78',
+        );
+    }
+
+    private function seedStickerLabelTemplate(Product $product, string $name, string $asset, array $copy, string $ink, string $accent): DesignTemplate
+    {
+        $width = (float) $product->width_mm;
+        $height = (float) $product->height_mm;
+        $dpi = 300;
+        $widthPx = (int) round($width * $dpi / 25.4);
+        $heightPx = (int) round($height * $dpi / 25.4);
+        $diameter = min($widthPx, $heightPx);
+        $center = ['left' => $widthPx / 2, 'top' => $heightPx / 2, 'originX' => 'center', 'originY' => 'center'];
+        $shape = $product->artwork_module['shape'] ?? 'rectangle';
+        $cornerRadius = $shape === 'rectangle' ? 0 : $diameter * 0.16;
+        $background = $shape === 'circle'
+            ? ['type' => 'Circle', 'radius' => $diameter * 0.455]
+            : ['type' => 'Rect', 'width' => $diameter * 0.91, 'height' => $diameter * 0.91, 'rx' => $cornerRadius, 'ry' => $cornerRadius];
+        $text = [
+            'type' => 'Textbox', 'left' => $widthPx / 2, 'originX' => 'center', 'originY' => 'center',
+            'width' => $widthPx * 0.75, 'fill' => $accent, 'fontFamily' => 'Arial',
+            'textAlign' => 'center', 'lineHeight' => 1.1,
+        ];
+        $canvas = [
+            'version' => '7.4.0',
+            'objects' => [
+                $background + $center + ['fill' => $ink],
+                ['type' => 'Circle', 'radius' => $diameter * 0.395, 'fill' => 'transparent', 'stroke' => $accent, 'strokeWidth' => $diameter * 0.006] + $center,
+                $text + ['text' => $copy[0], 'fontSize' => $diameter * 0.115, 'fontWeight' => 'bold', 'top' => $heightPx * 0.455],
+                $text + ['text' => $copy[1], 'fontSize' => $diameter * 0.048, 'top' => $heightPx * 0.574],
+            ],
+        ];
+        $template = DesignTemplate::firstOrCreate(
+            ['product_id' => $product->id, 'name' => $name],
+            [
+                'is_active' => $product->is_active, 'category' => 'Stickers & Labels', 'print_sides' => 'front',
+                'width_mm' => $width, 'height_mm' => $height,
+                'margin_mm' => $product->margin_mm, 'bleed_mm' => $product->bleed_mm, 'safe_area_mm' => $product->safe_area_mm,
+                'thumbnail_url' => "/catalog-templates/{$asset}.png",
+                'canvas_json' => $canvas,
+                'artwork_config' => [
+                    'width' => $width, 'height' => $height, 'unit' => 'mm', 'dpi' => $dpi,
+                    'margin' => (float) $product->margin_mm, 'bleed' => (float) $product->bleed_mm,
+                    'safe_area' => (float) $product->safe_area_mm, 'trim' => true, 'orientation' => 'square',
+                    'print_area' => ['width' => $widthPx, 'height' => $heightPx],
+                    'guides' => ['showBleed' => true, 'showSafeZone' => true, 'showTrim' => true],
+                ],
+            ]
+        );
+        $template->categories()->syncWithoutDetaching([$product->category_id]);
+        $front = $product->sides()->where('side_number', 1)->firstOrFail();
+        $template->pages()->firstOrCreate(['product_side_id' => $front->id], ['canvas_json' => $template->canvas_json]);
+
+        return $template;
+    }
+
     protected function seedProduct(
         Category $category,
         array $productData,
@@ -1092,30 +1233,25 @@ class ProductCatalogSeeder extends Seeder
             }
         }
 
-        // Seed Tiered Pricing Matrices
-        if (!empty($quantityBreaks)) {
-            $baseUnit = $quantityBreaks[0]['unit'] ?? 1.0;
-            foreach ($quantityBreaks as $qb) {
-                $unit = (float) $qb['unit'];
-                $discount = $baseUnit > 0 ? round((1 - ($unit / $baseUnit)) * 100, 2) : 0.0;
-                if ($discount < 0) {
-                    $discount = 0.0;
-                }
-
-                PricingMatrix::updateOrCreate(
-                    [
-                        'product_id' => $product->id,
-                        'quantity' => $qb['qty'],
-                    ],
-                    [
-                        'unit_price_ex_gst' => $unit,
-                        'setup_fee' => (float) ($qb['setup'] ?? 0.00),
-                        'discount_percentage' => $discount,
-                    ]
-                );
-            }
-        }
+        $this->seedPricingMatrices($product, $quantityBreaks);
 
         return $product;
+    }
+
+    private function seedPricingMatrices(Product $product, array $quantityBreaks): void
+    {
+        $baseUnit = $quantityBreaks[0]['unit'] ?? 1.0;
+        foreach ($quantityBreaks as $tier) {
+            $unit = (float) $tier['unit'];
+            $discount = $baseUnit > 0 ? max(0, round((1 - ($unit / $baseUnit)) * 100, 2)) : 0.0;
+            PricingMatrix::updateOrCreate(
+                ['product_id' => $product->id, 'quantity' => $tier['qty']],
+                [
+                    'unit_price_ex_gst' => $unit,
+                    'setup_fee' => (float) ($tier['setup'] ?? 0),
+                    'discount_percentage' => $discount,
+                ]
+            );
+        }
     }
 }

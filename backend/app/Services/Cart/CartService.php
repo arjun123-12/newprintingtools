@@ -86,7 +86,7 @@ class CartService
     {
         $cart->load([
             'items' => fn ($q) => $q->latest('updated_at'),
-            'items.product:id,name,slug',
+            'items.product:id,name,slug,min_quantity,printing_pricing',
             'items.artwork:id,name,thumbnail_url,width_px,height_px,dpi,unit,document_settings,design_template_id',
         ]);
 
@@ -105,12 +105,19 @@ class CartService
             'gst_amount' => round($gstAmount, 2),
             'total_inc_gst' => round($totalIncGst, 2),
             'items' => $cart->items->map(function (CartItem $item) {
+                $printing = $item->product?->printing_pricing;
+                $mode = $printing['mode'] ?? null;
+                $fixedQuantity = ($mode === null || $mode === 'paper') && !empty($printing['enabled'])
+                    && (!empty($printing['options']) || !empty($printing['gsm_options']));
                 return [
                     'id' => $item->id,
                     'cart_id' => $item->cart_id,
                     'product_id' => $item->product_id,
-                    'product' => $item->product,
+                    'product' => $item->product?->only(['id', 'name', 'slug']),
                     'quantity' => $item->quantity,
+                    'min_quantity' => (int) ($item->product?->min_quantity ?? 1),
+                    'fixed_quantity' => $fixedQuantity,
+                    'quantity_step' => in_array($mode, ['quantity', 'square_metre'], true) ? 1 : 50,
                     'selected_options' => $item->selected_options ?? [],
                     'artwork_id' => $item->artwork_id,
                     'artwork' => $item->artwork,
@@ -177,7 +184,8 @@ class CartService
             ->where('artwork_id', $artworkId)
             ->first();
 
-        if ($existingItem && json_encode($existingItem->selected_options) === json_encode($selectedOptions)) {
+        if ($existingItem && empty($priceData['printing_config_details']['enabled'])
+            && json_encode($existingItem->selected_options) === json_encode($selectedOptions)) {
             $newQuantity = $existingItem->quantity + $quantity;
             $newPriceData = $this->pricingCalculator->calculate([
                 'product_id' => $productId,

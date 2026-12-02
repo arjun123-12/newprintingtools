@@ -41,6 +41,7 @@ export interface ProductFormProps {
   mode: 'create' | 'edit';
   productId?: string;
   initialData?: any;
+  initialTab?: FormTab;
   onSuccess?: (savedProduct: any) => void;
   onCancel?: () => void;
 }
@@ -68,20 +69,20 @@ const defaultInitialForm: ProductFormData = {
   status: 'draft',
   attributes: [],
   variants: [],
-  base_price: 0,
+  base_price: '',
   sale_price: '',
   cost_price: '',
   pricing_tiers: [],
   sqm_pricing: null,
   weight_pricing: {
     enabled: false,
-    unit_weight_kg: 0.5,
-    price_per_kg: 20.0,
-    min_billable_weight_kg: 0.1,
+    unit_weight_kg: '',
+    price_per_kg: '',
+    min_billable_weight_kg: '',
     tiers: [],
   },
   folding_pricing: null,
-  printing_pricing: null,
+  printing_pricing: { mode: 'quantity', enabled: false, options: [] },
   sides_count: 1,
   sides: [
     {
@@ -199,9 +200,9 @@ const normalizeProduct = (p: any): ProductFormData => ({
   sqm_pricing: p.sqm_pricing ?? p.printing_pricing?.sqm_pricing ?? null,
   weight_pricing: p.weight_pricing ?? p.printing_pricing?.weight_pricing ?? {
     enabled: false,
-    unit_weight_kg: typeof p.weight_kg === 'number' && p.weight_kg > 0 ? p.weight_kg : 0.5,
-    price_per_kg: 20.0,
-    min_billable_weight_kg: 0.1,
+    unit_weight_kg: '',
+    price_per_kg: '',
+    min_billable_weight_kg: '',
     tiers: [],
   },
   design_template_ids: Array.isArray(p.design_template_ids) ? p.design_template_ids : [],
@@ -221,6 +222,7 @@ export const ProductForm: React.FC<ProductFormProps> = ({
   mode,
   productId,
   initialData,
+  initialTab = 'general',
   onSuccess,
   onCancel,
 }) => {
@@ -230,7 +232,7 @@ export const ProductForm: React.FC<ProductFormProps> = ({
   const [categories, setCategories] = useState<CategoryOption[]>([]);
   const [categoriesLoading, setCategoriesLoading] = useState<boolean>(true);
 
-  const [currentTab, setCurrentTab] = useState<FormTab>('general');
+  const [currentTab, setCurrentTab] = useState<FormTab>(initialTab);
   const [loading, setLoading] = useState<boolean>(Boolean(mode === 'edit' && !initialData));
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [isSavingDraft, setIsSavingDraft] = useState<boolean>(false);
@@ -399,7 +401,34 @@ export const ProductForm: React.FC<ProductFormProps> = ({
     if (effectiveCategoryIds.length === 0) {
       errs.category_id = 'At least one category must be assigned.';
     }
-    if (formData.base_price < 0 || isNaN(formData.base_price)) errs.base_price = 'Base price must be a positive number.';
+    if (formData.base_price !== '' && (formData.base_price < 0 || !Number.isFinite(formData.base_price))) {
+      errs.base_price = 'Base price must be zero or greater.';
+    }
+    if (formData.printing_pricing?.mode === 'square_metre' && !(Number(formData.sqm_pricing?.price_per_sqm) > 0)) {
+      errs.base_price = 'Enter a rate greater than zero per square metre.';
+    }
+    if (formData.sqm_pricing?.sizes?.some((size) => !size.name.trim() || !(Number(size.width_mm) > 0 && Number(size.height_mm) > 0))) {
+      errs.base_price = 'Enter a name, width and height for each Square Metre size, or remove the incomplete row.';
+    }
+    const printing = formData.printing_pricing;
+    const paperTiers = [
+      ...Object.values(printing?.options ?? {}).flatMap((option) => option.tiers ?? []),
+      ...Object.values(printing?.gsm_options ?? {}).flatMap((stock) => [
+        ...(stock.tiers ?? []),
+        ...Object.values(stock.side_tiers ?? {}).flat(),
+      ]),
+    ];
+    const folding = formData.folding_pricing;
+    const foldingTiers = [...(folding?.tiers ?? []), ...Object.values(folding?.options ?? {}).flatMap((option) => option.tiers ?? [])];
+    if (formData.pricing_tiers.some((tier) => tier.minQuantity === '' || tier.price === '')) {
+      errs.base_price = 'Enter a quantity and price for each Quantity tier, or remove the incomplete row.';
+    } else if (paperTiers.some((tier) => tier.quantity === '' || tier.total_price === '')) {
+      errs.base_price = 'Enter a quantity and total price for each Paper / GSM tier, or remove the incomplete row.';
+    } else if (foldingTiers.some((tier) => tier.min_quantity === '' || tier.charge === '')) {
+      errs.base_price = 'Enter a quantity and charge for each folding tier, or remove the incomplete row.';
+    } else if (formData.weight_pricing?.tiers?.some((tier) => tier.min_weight_kg === '' || tier.price_per_kg === '')) {
+      errs.base_price = 'Enter a minimum weight and rate for each weight tier, or remove the incomplete row.';
+    }
     if (formData.min_quantity < 1) errs.min_quantity = 'Minimum quantity must be at least 1.';
     if (formData.turnaround_days < 1) errs.turnaround_days = 'Turnaround time must be at least 1 day.';
 
@@ -501,18 +530,19 @@ export const ProductForm: React.FC<ProductFormProps> = ({
 
     // Calculate effective base price from weight pricing (if enabled) or auto-derive
     let calculatedBasePrice = Number(formData.base_price) || 0;
-    if (formData.weight_pricing && formData.weight_pricing.enabled && formData.weight_pricing.price_per_kg) {
+    const pricingMode = formData.printing_pricing?.mode;
+    if (!pricingMode && formData.weight_pricing?.enabled && formData.weight_pricing.price_per_kg) {
       const uW = Number(formData.weight_pricing.unit_weight_kg) || 0.5;
       const minW = Number(formData.weight_pricing.min_billable_weight_kg) || 0;
       const r = Number(formData.weight_pricing.price_per_kg) || 20;
       calculatedBasePrice = Math.round(Math.max(uW, minW) * r * 100) / 100;
     }
     if (calculatedBasePrice <= 0) {
-      if (formData.pricing_tiers && formData.pricing_tiers.length > 0) {
+      if ((!pricingMode || pricingMode === 'quantity') && formData.pricing_tiers?.length > 0) {
         const firstTier = Number(formData.pricing_tiers[0]?.price) || 0;
         if (firstTier > 0) calculatedBasePrice = firstTier;
       }
-      if (calculatedBasePrice <= 0 && formData.printing_pricing) {
+      if (calculatedBasePrice <= 0 && (!pricingMode || pricingMode === 'paper') && formData.printing_pricing) {
         const gsmOpts = formData.printing_pricing.gsm_options || [];
         for (const gsm of gsmOpts) {
           if (gsm.tiers && gsm.tiers.length > 0) {

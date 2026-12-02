@@ -4,6 +4,7 @@ import React, { useState, useMemo } from 'react';
 import { FormSection, FormGrid, AdminNumberInput } from '@/components/admin/shared';
 import {
   ProductFormData,
+  ProductPricingMode,
   FormErrors,
   PricingTierItem,
   FoldingPricingConfig,
@@ -16,6 +17,7 @@ import {
   GsmOptionConfig,
   GsmPricingTier,
   SqmPricingConfig,
+  AreaSizeConfiguration,
   WeightPricingConfig,
   WeightPricingTier,
 } from './types';
@@ -47,6 +49,59 @@ interface ProductPricingProps {
   formData: ProductFormData;
   setFormData: React.Dispatch<React.SetStateAction<ProductFormData>>;
   errors: FormErrors;
+}
+
+const configurationPresetClass = 'inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-800 hover:bg-sky-100';
+const addConfigurationClass = 'inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-700';
+
+function isCompletePrintingTier(tier: PrintingPricingTier) {
+  return Number(tier.quantity) > 0 && tier.total_price !== '';
+}
+
+interface PricingPreviewProps {
+  quantity: number | '';
+  minimum: number;
+  quantities: number[];
+  unitLabel: string;
+  unitPrice: number;
+  setupFee?: number;
+  onQuantityChange: (quantity: number | '') => void;
+}
+
+function PricingPreview({ quantity, minimum, quantities, unitLabel, unitPrice, setupFee = 0, onQuantityChange }: PricingPreviewProps) {
+  const hasQuantity = typeof quantity === 'number' && Number.isInteger(quantity) && quantity >= minimum;
+  const subtotal = unitPrice * Number(quantity) + setupFee;
+  return (
+    <div className="space-y-3 rounded-xl border border-sky-200 bg-sky-50/60 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-xs font-semibold text-sky-950">
+          <Calculator aria-hidden="true" className="h-4 w-4" />
+          Live calculation
+        </div>
+        <div className="flex flex-wrap gap-1.5" aria-label="Preview quantities">
+          {quantities.map((option) => (
+            <button
+              key={option}
+              type="button"
+              aria-pressed={quantity === option}
+              onClick={() => onQuantityChange(option)}
+              className={`rounded-md border px-2 py-1 text-xs font-medium ${quantity === option ? 'border-sky-600 bg-sky-600 text-white' : 'border-sky-200 bg-white text-sky-800 hover:border-sky-500'}`}
+            >
+              {option.toLocaleString()}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="grid items-end gap-3 sm:grid-cols-[8rem_1fr]">
+        <AdminNumberInput label="Preview quantity" placeholder="Enter quantity" min={minimum} step={1} value={quantity} onChange={onQuantityChange} />
+        <dl aria-live="polite" className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-slate-700">
+          <div><dt>Per {unitLabel}</dt><dd className="font-semibold tabular-nums">${unitPrice.toFixed(4)}</dd></div>
+          {setupFee > 0 && <div><dt>Setup fee</dt><dd className="font-semibold tabular-nums">${setupFee.toFixed(2)}</dd></div>}
+          <div><dt>Subtotal excl. GST</dt><dd className="font-bold tabular-nums">{hasQuantity ? `$${subtotal.toFixed(2)}` : '—'}</dd></div>
+        </dl>
+      </div>
+    </div>
+  );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -135,7 +190,7 @@ export function normalizeFoldingOptions(
         is_active: isAct,
         is_default: Boolean(opt.is_default),
         pricing_method: opt.pricing_method || 'quantity_based',
-        charge: typeof opt.charge === 'number' ? opt.charge : 10,
+        charge: opt.charge ?? '',
         tiers: Array.isArray(opt.tiers)
           ? opt.tiers.map((t) => ({ ...t }))
           : opt.pricing_method === 'quantity_based'
@@ -155,7 +210,7 @@ export function normalizeFoldingOptions(
         is_active: isAct,
         is_default: Boolean(opt.is_default),
         pricing_method: opt.pricing_method || 'quantity_based',
-        charge: typeof opt.charge === 'number' ? opt.charge : 10,
+        charge: opt.charge ?? '',
         tiers: Array.isArray(opt.tiers)
           ? opt.tiers.map((t) => ({ ...t }))
           : opt.pricing_method === 'quantity_based'
@@ -217,7 +272,7 @@ export function validateFoldingTiers(tiers: FoldingPricingTier[]): string[] {
     }
 
     const charge = Number(tier.charge);
-    if (!Number.isFinite(charge) || charge < 0) {
+    if (tier.charge === '' || !Number.isFinite(charge) || charge < 0) {
       errs.push(`Tier #${tierNum}: Folding charge must be a finite, non-negative number.`);
     }
   });
@@ -476,14 +531,14 @@ export function normalizePrintingOptions(
         is_default: Boolean(opt.is_default),
         tiers: Array.isArray(opt.tiers)
           ? opt.tiers.map((t) => {
-            const qty = Number(t.quantity) || 100;
-            const total = Number(t.total_price) || 0;
+            const qty = t.quantity === '' || t.quantity == null ? '' : Number(t.quantity);
+            const total = t.total_price === '' || t.total_price == null ? '' : Number(t.total_price);
             return {
               ...t,
               id: t.id || `ptier_${Date.now()}_${Math.random()}`,
               quantity: qty,
               total_price: total,
-              per_card_price: qty > 0 ? total / qty : 0,
+              per_card_price: Number(qty) > 0 ? Number(total) / Number(qty) : 0,
               label: t.label || '',
             };
           })
@@ -503,14 +558,14 @@ export function normalizePrintingOptions(
         is_default: Boolean(opt.is_default),
         tiers: Array.isArray(opt.tiers)
           ? opt.tiers.map((t) => {
-            const qty = Number(t.quantity) || 100;
-            const total = Number(t.total_price) || 0;
+            const qty = t.quantity === '' || t.quantity == null ? '' : Number(t.quantity);
+            const total = t.total_price === '' || t.total_price == null ? '' : Number(t.total_price);
             return {
               ...t,
               id: t.id || `ptier_${Date.now()}_${Math.random()}`,
               quantity: qty,
               total_price: total,
-              per_card_price: qty > 0 ? total / qty : 0,
+              per_card_price: Number(qty) > 0 ? Number(total) / Number(qty) : 0,
               label: t.label || '',
             };
           })
@@ -567,7 +622,7 @@ export function validatePrintingTiers(tiers: PrintingPricingTier[]): string[] {
     }
 
     const price = Number(tier.total_price);
-    if (!Number.isFinite(price) || price < 0) {
+    if (tier.total_price === '' || !Number.isFinite(price) || price < 0) {
       errs.push(`Tier #${num}: Fixed total price must be a finite, non-negative number.`);
     }
   });
@@ -698,14 +753,14 @@ export const createInitialGsmOptions = (): GsmOptionConfig[] => [
 const normalizeGsmTierList = (rawTiers: any[]): PrintingPricingTier[] => {
   if (!Array.isArray(rawTiers)) return [];
   return rawTiers.map((t) => {
-    const qty = Number(t.quantity) || 100;
-    const total = Number(t.total_price) || 0;
+    const qty = t.quantity === '' || t.quantity == null ? '' : Number(t.quantity);
+    const total = t.total_price === '' || t.total_price == null ? '' : Number(t.total_price);
     return {
       ...t,
       id: t.id || `gtier_${Date.now()}_${Math.random()}`,
       quantity: qty,
       total_price: total,
-      per_card_price: qty > 0 ? total / qty : 0,
+      per_card_price: Number(qty) > 0 ? Number(total) / Number(qty) : 0,
       label: t.label || '',
     };
   });
@@ -733,12 +788,12 @@ export function normalizeGsmOptions(
     }
     if (!sideTiers.front_back && normalizedTiers.length > 0) {
       sideTiers.front_back = normalizedTiers.map((t) => {
-        const doublePrice = Math.round(t.total_price * 1.4 * 100) / 100;
+        const doublePrice = t.total_price === '' ? '' : Math.round(t.total_price * 1.4 * 100) / 100;
         return {
           ...t,
           id: `gtier_fb_${t.quantity}`,
           total_price: doublePrice,
-          per_card_price: t.quantity > 0 ? doublePrice / t.quantity : 0,
+          per_card_price: Number(t.quantity) > 0 ? Number(doublePrice) / Number(t.quantity) : 0,
         };
       });
     }
@@ -855,6 +910,7 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
       return {
         ...prev,
         printing_pricing: {
+          ...prev.printing_pricing,
           enabled: isEnabled,
           options: newOptions,
           gsm_options: prev.printing_pricing?.gsm_options ?? configuredGsmOptions,
@@ -873,6 +929,7 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
       return {
         ...prev,
         printing_pricing: {
+          ...prev.printing_pricing,
           enabled,
           options: optionsToUse,
           gsm_options: gsmToUse,
@@ -1002,17 +1059,11 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
   const handleAddPrintingTier = () => {
     if (!activePrintingOption) return;
     const currentTiers = activePrintingOption.tiers || [];
-    const maxQty = currentTiers.length > 0 ? Math.max(...currentTiers.map((t) => Number(t.quantity) || 0)) : 0;
-    const nextQty = maxQty > 0 ? maxQty + 250 : 100;
-    const suggestedTotal = parseFloat((nextQty * 0.15).toFixed(2));
-    const perCard = nextQty > 0 ? suggestedTotal / nextQty : 0;
 
     const newTier: PrintingPricingTier = {
       id: `ptier_${Date.now()}_${Math.random()}`,
-      quantity: nextQty,
-      total_price: suggestedTotal,
-      per_card_price: perCard,
-      label: nextQty >= 1000 ? 'Best Value' : nextQty >= 500 ? 'Popular' : 'Standard',
+      quantity: '',
+      total_price: '',
     };
 
     updateActivePrintingOption({
@@ -1032,7 +1083,7 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
     const qty = Number(field === 'quantity' ? val : target.quantity) || 0;
     const total = Number(field === 'total_price' ? val : target.total_price) || 0;
     // Recalculate per-card price immediately and preserve full precision internally
-    target.per_card_price = qty > 0 ? total / qty : 0;
+    target.per_card_price = Number(qty) > 0 ? Number(total) / Number(qty) : 0;
 
     tiers[tierIdx] = target;
     updateActivePrintingOption({ tiers });
@@ -1132,14 +1183,8 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
 
   // Selected tier for live summary
   const summaryTier = useMemo(() => {
-    if (!activePrintingOption || !activePrintingOption.tiers || activePrintingOption.tiers.length === 0) {
-      return null;
-    }
-    if (selectedSummaryQty) {
-      const found = activePrintingOption.tiers.find((t) => t.quantity === selectedSummaryQty);
-      if (found) return found;
-    }
-    return activePrintingOption.tiers[0];
+    const tiers = (activePrintingOption?.tiers ?? []).filter(isCompletePrintingTier);
+    return tiers.find((tier) => tier.quantity === selectedSummaryQty) ?? tiers[0] ?? null;
   }, [activePrintingOption, selectedSummaryQty]);
 
   // ── A.2 GSM CONFIGURATION STATE & HANDLERS ─────────────────────────────────
@@ -1147,9 +1192,9 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
   const [activeGsmSideTab, setActiveGsmSideTab] = useState<'front_only' | 'front_back'>('front_only');
   const [activeGsmOptionId, setActiveGsmOptionId] = useState<string>('');
   const [isAddingGsmOption, setIsAddingGsmOption] = useState<boolean>(false);
-  const [newGsmOptionPreset, setNewGsmOptionPreset] = useState<string>('128_gsm');
-  const [newGsmOptionName, setNewGsmOptionName] = useState<string>('128 GSM');
-  const [newGsmOptionValue, setNewGsmOptionValue] = useState<number | string>(128);
+  const [newGsmOptionPreset, setNewGsmOptionPreset] = useState<string>('custom_gsm');
+  const [newGsmOptionName, setNewGsmOptionName] = useState<string>('');
+  const [newGsmOptionValue, setNewGsmOptionValue] = useState<number | string>('');
   const [newGsmOptionStock, setNewGsmOptionStock] = useState<string>('');
   const [newGsmOptionIsDefault, setNewGsmOptionIsDefault] = useState<boolean>(false);
   const [newGsmOptionError, setNewGsmOptionError] = useState<string>('');
@@ -1190,6 +1235,7 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
       return {
         ...prev,
         printing_pricing: {
+          ...prev.printing_pricing,
           enabled: Boolean(prev.printing_pricing?.enabled),
           options: configuredPrintingOptions,
           gsm_options: newGsmOptions,
@@ -1215,7 +1261,11 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
       return;
     }
 
-    const gsmVal = newGsmOptionValue || trimmedName.replace(/[^0-9]/g, '') || 150;
+    const gsmVal = Number(newGsmOptionValue);
+    if (!Number.isInteger(gsmVal) || gsmVal < 1) {
+      setNewGsmOptionError('Enter a positive GSM value.');
+      return;
+    }
     const scaleFactor = newGsmTierScale === 'economy' ? 0.85 : newGsmTierScale === 'premium' ? 1.2 : 1.0;
     const initialTiers = newGsmAutoCreateTiers
       ? createDefaultGsmTiers(gsmVal, scaleFactor)
@@ -1250,8 +1300,9 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
 
     setActiveGsmOptionId(newId);
     setIsAddingGsmOption(false);
-    setNewGsmOptionName('128 GSM');
-    setNewGsmOptionValue(128);
+    setNewGsmOptionPreset('custom_gsm');
+    setNewGsmOptionName('');
+    setNewGsmOptionValue('');
     setNewGsmOptionStock('');
     setNewGsmOptionIsDefault(false);
     setNewGsmAutoCreateTiers(true);
@@ -1330,12 +1381,12 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
       return activeGsmOption.tiers || [];
     }
     return (activeGsmOption.tiers || []).map((t) => {
-      const doublePrice = Math.round(t.total_price * 1.4 * 100) / 100;
+      const doublePrice = t.total_price === '' ? '' : Math.round(t.total_price * 1.4 * 100) / 100;
       return {
         ...t,
         id: `gtier_fb_${t.quantity}`,
         total_price: doublePrice,
-        per_card_price: t.quantity > 0 ? doublePrice / t.quantity : 0,
+        per_card_price: Number(t.quantity) > 0 ? Number(doublePrice) / Number(t.quantity) : 0,
       };
     });
   }, [activeGsmOption, activeGsmSideTab]);
@@ -1345,12 +1396,12 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
     const currentSideTiers = activeGsmOption.side_tiers || {
       front_only: activeGsmOption.tiers || [],
       front_back: (activeGsmOption.tiers || []).map((t) => {
-        const doublePrice = Math.round(t.total_price * 1.4 * 100) / 100;
+        const doublePrice = t.total_price === '' ? '' : Math.round(t.total_price * 1.4 * 100) / 100;
         return {
           ...t,
           id: `gtier_fb_${t.quantity}`,
           total_price: doublePrice,
-          per_card_price: t.quantity > 0 ? doublePrice / t.quantity : 0,
+          per_card_price: Number(t.quantity) > 0 ? Number(doublePrice) / Number(t.quantity) : 0,
         };
       }),
     };
@@ -1372,18 +1423,11 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
   const handleAddGsmTier = () => {
     if (!activeGsmOption) return;
     const currentTiers = activeGsmCurrentTiers;
-    const maxQty = currentTiers.length > 0 ? Math.max(...currentTiers.map((t) => Number(t.quantity) || 0)) : 0;
-    const nextQty = maxQty > 0 ? maxQty + 250 : 100;
-    const scale = activeGsmSideTab === 'front_back' ? 1.4 : 1.0;
-    const suggestedTotal = parseFloat((nextQty * 0.15 * scale).toFixed(2));
-    const perCard = nextQty > 0 ? suggestedTotal / nextQty : 0;
 
     const newTier: PrintingPricingTier = {
       id: `gtier_${Date.now()}_${Math.random()}`,
-      quantity: nextQty,
-      total_price: suggestedTotal,
-      per_card_price: perCard,
-      label: nextQty >= 1000 ? 'Best Value' : nextQty >= 500 ? 'Popular' : 'Standard',
+      quantity: '',
+      total_price: '',
     };
 
     updateActiveGsmSideTiers([...currentTiers, newTier]);
@@ -1400,7 +1444,7 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
 
     const qty = Number(field === 'quantity' ? val : target.quantity) || 0;
     const total = Number(field === 'total_price' ? val : target.total_price) || 0;
-    target.per_card_price = qty > 0 ? total / qty : 0;
+    target.per_card_price = Number(qty) > 0 ? Number(total) / Number(qty) : 0;
 
     tiers[tierIdx] = target;
     updateActiveGsmSideTiers(tiers);
@@ -1486,14 +1530,8 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
   }, [printingEnabled, activeGsmOption, activeGsmCurrentTiers]);
 
   const gsmSummaryTier = useMemo(() => {
-    if (!activeGsmOption || activeGsmCurrentTiers.length === 0) {
-      return null;
-    }
-    if (selectedGsmSummaryQty) {
-      const found = activeGsmCurrentTiers.find((t) => t.quantity === selectedGsmSummaryQty);
-      if (found) return found;
-    }
-    return activeGsmCurrentTiers[0];
+    const tiers = activeGsmCurrentTiers.filter(isCompletePrintingTier);
+    return tiers.find((tier) => tier.quantity === selectedGsmSummaryQty) ?? tiers[0] ?? null;
   }, [activeGsmOption, activeGsmCurrentTiers, selectedGsmSummaryQty]);
 
   // ── B. FOLDING STATE & HANDLERS ─────────────────────────────────────────────
@@ -1550,7 +1588,7 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
         folding_pricing: {
           enabled: isEnabled,
           pricing_method: primaryOpt?.pricing_method || 'quantity_based',
-          additional_charge: primaryOpt?.charge ?? 10.0,
+          additional_charge: Number(primaryOpt?.charge ?? 0),
           tiers: primaryOpt?.tiers || createDefaultExampleTiers(),
           options: newOptions,
         },
@@ -1569,7 +1607,7 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
         folding_pricing: {
           enabled,
           pricing_method: primaryOpt?.pricing_method || 'quantity_based',
-          additional_charge: primaryOpt?.charge ?? 10.0,
+          additional_charge: Number(primaryOpt?.charge ?? 0),
           tiers: primaryOpt?.tiers || createDefaultExampleTiers(),
           options: optionsToUse,
         },
@@ -1695,8 +1733,9 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
   const handleAddFoldingTier = () => {
     if (!activeFoldingOption) return;
     const currentTiers = activeFoldingOption.tiers || [];
-    const updatedTiers = calculateNextNonOverlappingTier(currentTiers);
-    updateActiveFoldingOption({ tiers: updatedTiers });
+    updateActiveFoldingOption({
+      tiers: [...currentTiers, { id: `ftier_${Date.now()}`, min_quantity: '', max_quantity: null, charge: '' }],
+    });
   };
 
   const handleUpdateFoldingTier = (tierIdx: number, field: keyof FoldingPricingTier, val: any) => {
@@ -1733,24 +1772,45 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
 
   // ── C. STANDARD PRODUCT VOLUME PRICING TIERS ──────────────────────────────
   const pricingTiersSafe = formData.pricing_tiers || [];
+  const minimumQuantity = Math.max(1, formData.min_quantity);
+  const [previewQuantity, setPreviewQuantity] = useState<number | '' | null>(null);
+  const [previewWidth, setPreviewWidth] = useState<number | '' | null>(null);
+  const [previewHeight, setPreviewHeight] = useState<number | '' | null>(null);
+  const productName = formData.name.toLowerCase();
+  const unitLabel = ['banner', 'sticker', 'label', 'card'].find((unit) => productName.includes(unit)) ?? 'unit';
+  const quantityPreview = previewQuantity ?? minimumQuantity;
+  const sortedPricingTiers = pricingTiersSafe.filter((tier) => tier.minQuantity !== '' && tier.price !== '')
+    .sort((a, b) => Number(b.minQuantity) - Number(a.minQuantity));
+  const activeVolumeTier = sortedPricingTiers.find((tier) => tier.minQuantity !== '' && Number(tier.minQuantity) <= Number(quantityPreview));
+  const quantityUnitPrice = activeVolumeTier?.price ?? sortedPricingTiers[sortedPricingTiers.length - 1]?.price ??
+    (Number(formData.sale_price) > 0 ? Number(formData.sale_price) : formData.base_price);
+  const quantityPreviewChoices = Array.from(new Set([
+    minimumQuantity,
+    ...sortedPricingTiers.map((tier) => Number(tier.minQuantity)).filter((quantity) => quantity >= minimumQuantity).reverse(),
+  ]));
 
   const addPricingTier = () => {
-    const list = formData.pricing_tiers || [];
-    const lastTier = list[list.length - 1];
-    const nextMin =
-      lastTier && typeof lastTier.maxQuantity === 'number' ? lastTier.maxQuantity + 1 : 100;
-
     const newTier: PricingTierItem = {
       id: `tier_${Date.now()}`,
-      minQuantity: nextMin,
-      maxQuantity: nextMin + 150,
-      price: formData.base_price ? parseFloat((formData.base_price * 0.85).toFixed(2)) : 0,
+      minQuantity: '',
+      maxQuantity: '',
+      price: '',
     };
 
     setFormData((prev) => ({
       ...prev,
       pricing_tiers: [...(prev.pricing_tiers || []), newTier],
     }));
+  };
+
+  const addQuantityPreset = (quantities: number[]) => {
+    setFormData((prev) => {
+      const supplied = new Set(prev.pricing_tiers.map((tier) => tier.minQuantity));
+      const newTiers: PricingTierItem[] = quantities
+        .filter((quantity) => quantity >= prev.min_quantity && !supplied.has(quantity))
+        .map((quantity) => ({ id: crypto.randomUUID(), minQuantity: quantity, maxQuantity: '', price: '' }));
+      return { ...prev, pricing_tiers: [...prev.pricing_tiers, ...newTiers] };
+    });
   };
 
   const removePricingTier = (index: number) => {
@@ -1796,13 +1856,11 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
   const weightConfig: WeightPricingConfig = useMemo(() => {
     const rawUnit = rawWeightPricing?.unit_weight_kg;
     const rawPrice = rawWeightPricing?.price_per_kg;
-    const fallbackUnit = typeof formData.weight_kg === 'number' && formData.weight_kg > 0 ? formData.weight_kg : 0.5;
-    const fallbackPrice = 20.0;
 
     return {
       enabled: Boolean(rawWeightPricing?.enabled),
-      unit_weight_kg: rawUnit !== undefined && rawUnit !== '' ? rawUnit : fallbackUnit,
-      price_per_kg: rawPrice !== undefined && rawPrice !== '' ? rawPrice : fallbackPrice,
+      unit_weight_kg: rawUnit ?? '',
+      price_per_kg: rawPrice ?? '',
       min_billable_weight_kg: rawWeightPricing?.min_billable_weight_kg ?? '',
       tiers: Array.isArray(rawWeightPricing?.tiers) ? rawWeightPricing.tiers : [],
     };
@@ -1843,7 +1901,7 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
       ...prev,
       weight_pricing: updated,
       weight_kg: field === 'unit_weight_kg' && typeof numVal === 'number' ? numVal : prev.weight_kg,
-      base_price: updated.enabled && calculatedBase > 0 ? calculatedBase : (prev.base_price || 20),
+      base_price: updated.enabled && calculatedBase > 0 ? calculatedBase : prev.base_price,
       printing_pricing: prev.printing_pricing
         ? ({
             ...prev.printing_pricing,
@@ -1855,13 +1913,11 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
 
   const addWeightTier = () => {
     const currentTiers = weightConfig.tiers || [];
-    const lastTier = currentTiers[currentTiers.length - 1];
-    const nextMin = lastTier && lastTier.max_weight_kg !== null ? lastTier.max_weight_kg : (currentTiers.length === 0 ? 0 : 5);
     const newTier: WeightPricingTier = {
       id: `wtier_${Date.now()}`,
-      min_weight_kg: nextMin,
-      max_weight_kg: nextMin + 5,
-      price_per_kg: typeof weightConfig.price_per_kg === 'number' ? Math.max(1, weightConfig.price_per_kg - 2) : 15,
+      min_weight_kg: '',
+      max_weight_kg: '',
+      price_per_kg: '',
     };
     const updated: WeightPricingConfig = {
       ...weightConfig,
@@ -1878,7 +1934,7 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
 
   const updateWeightTier = (tierIdx: number, field: keyof WeightPricingTier, val: any) => {
     const currentTiers = [...(weightConfig.tiers || [])];
-    currentTiers[tierIdx] = { ...currentTiers[tierIdx], [field]: val === '' ? null : (typeof val === 'number' ? val : parseFloat(val) || 0) };
+    currentTiers[tierIdx] = { ...currentTiers[tierIdx], [field]: val === '' ? '' : Number(val) };
     const updated: WeightPricingConfig = {
       ...weightConfig,
       tiers: currentTiers,
@@ -1915,7 +1971,7 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
 
     if (weightConfig.tiers && weightConfig.tiers.length > 0) {
       for (const t of weightConfig.tiers) {
-        if (billableW >= t.min_weight_kg && (t.max_weight_kg === null || billableW <= t.max_weight_kg)) {
+        if (t.min_weight_kg !== '' && t.price_per_kg !== '' && billableW >= t.min_weight_kg && (t.max_weight_kg === null || t.max_weight_kg === '' || billableW <= t.max_weight_kg)) {
           rate = t.price_per_kg;
           break;
         }
@@ -1935,6 +1991,31 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
   // ── C. SQUARE METER (M²) PRICING STATE & HANDLERS ─────────────────────────
   const rawSqmPricing = formData.sqm_pricing ?? formData.printing_pricing?.sqm_pricing;
   const sqmPricingEnabled = Boolean(rawSqmPricing?.enabled);
+  const pricingMode = formData.printing_pricing?.mode;
+
+  const selectPricingMode = (mode: ProductPricingMode) => {
+    setFormData((prev) => {
+      const printing = prev.printing_pricing;
+      const area = prev.sqm_pricing ?? printing?.sqm_pricing;
+      const needsPaperDefaults = mode === 'paper' && !printing?.options?.length && !printing?.gsm_options?.length;
+      return {
+        ...prev,
+        printing_pricing: {
+          ...printing,
+          mode,
+          enabled: mode === 'paper',
+          options: needsPaperDefaults ? createInitialPrintingOptions() : printing?.options ?? [],
+          gsm_options: needsPaperDefaults ? createInitialGsmOptions() : printing?.gsm_options,
+        },
+        sqm_pricing: {
+          price_per_sqm: '',
+          min_area_sqm: '',
+          ...area,
+          enabled: mode === 'square_metre',
+        },
+      };
+    });
+  };
 
   const sqmConfig: SqmPricingConfig = useMemo(() => {
     return {
@@ -1942,6 +2023,7 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
       price_per_sqm: rawSqmPricing?.price_per_sqm ?? '',
       min_area_sqm: rawSqmPricing?.min_area_sqm ?? '',
       setup_fee: rawSqmPricing?.setup_fee ?? '',
+      sizes: rawSqmPricing?.sizes ?? [],
     };
   }, [rawSqmPricing, sqmPricingEnabled]);
 
@@ -1949,8 +2031,6 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
     const updated: SqmPricingConfig = {
       ...sqmConfig,
       enabled,
-      price_per_sqm: sqmConfig.price_per_sqm !== '' ? sqmConfig.price_per_sqm : 45.0,
-      min_area_sqm: sqmConfig.min_area_sqm !== '' ? sqmConfig.min_area_sqm : 0.25,
     };
     setFormData((prev) => ({
       ...prev,
@@ -1961,20 +2041,35 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
     }));
   };
 
-  const updateSqmField = (field: keyof SqmPricingConfig, val: any) => {
-    const numVal = typeof val === 'number' ? val : val === '' ? '' : parseFloat(val) || 0;
-    const updated: SqmPricingConfig = {
-      ...sqmConfig,
-      [field]: numVal,
-    };
-    setFormData((prev) => ({
-      ...prev,
-      sqm_pricing: updated,
-      printing_pricing: prev.printing_pricing
-        ? { ...prev.printing_pricing, sqm_pricing: updated }
-        : prev.printing_pricing,
-    }));
+  const editSqmPricing = (update: (config: SqmPricingConfig) => SqmPricingConfig) => {
+    setFormData((prev) => {
+      const config = prev.sqm_pricing ?? prev.printing_pricing?.sqm_pricing ?? sqmConfig;
+      const updated = update(config);
+      return {
+        ...prev,
+        sqm_pricing: updated,
+        printing_pricing: prev.printing_pricing ? { ...prev.printing_pricing, sqm_pricing: updated } : null,
+      };
+    });
   };
+
+  const updateSqmField = (field: 'price_per_sqm' | 'min_area_sqm' | 'setup_fee', value: number | '') =>
+    editSqmPricing((config) => ({ ...config, [field]: value }));
+
+  const addAreaSize = (name = '', width: number | '' = '', height: number | '' = '') => {
+    const configuration: AreaSizeConfiguration = { id: crypto.randomUUID(), name, width_mm: width, height_mm: height };
+    editSqmPricing((config) => {
+      const sizes = config.sizes ?? [];
+      if (name && sizes.some((size) => size.name === name && size.width_mm === width && size.height_mm === height)) return config;
+      return { ...config, sizes: [...sizes, configuration] };
+    });
+  };
+
+  const updateAreaSize = (id: string, values: Partial<AreaSizeConfiguration>) =>
+    editSqmPricing((config) => ({
+      ...config,
+      sizes: config.sizes?.map((size) => size.id === id ? { ...size, ...values } : size),
+    }));
 
   // Live Area Estimation
   const sqmCalculations = useMemo(() => {
@@ -1996,14 +2091,34 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
     };
   }, [formData.width_mm, formData.height_mm, sqmConfig]);
 
+  const areaWidth = previewWidth ?? formData.width_mm ?? '';
+  const areaHeight = previewHeight ?? formData.height_mm ?? '';
+  const previewArea = Number(areaWidth) * Number(areaHeight) / 1000000;
+  const billablePreviewArea = Math.max(previewArea, Number(sqmConfig.min_area_sqm));
+
   return (
     <FormSection
       title="Pricing & Volume Discounts"
       description="Set standard retail unit pricing, promotional sales, cost tracking, printing configuration fixed-total tiers, folding add-on rates, and volume discounts."
     >
       <div className="space-y-6">
+        <fieldset className="grid gap-2 sm:grid-cols-3">
+          <legend className="mb-2 text-sm font-semibold text-gray-900">Pricing type</legend>
+          {([
+            ['paper', 'Paper / GSM', 'Paper stocks, printing sides and fixed totals'],
+            ['quantity', 'Quantity', 'Volume rates for stickers, labels and other unit-priced products'],
+            ['square_metre', 'Square metre (m²)', 'Area rates for banners and signage'],
+          ] as const).map(([mode, label, description]) => (
+            <label key={mode} className={`flex cursor-pointer items-start gap-2 rounded-xl border p-3 text-sm ${pricingMode === mode ? 'border-sky-500 bg-sky-50' : 'border-gray-200 bg-white'}`}>
+              <input type="radio" name="product-pricing-mode" checked={pricingMode === mode} onChange={() => selectPricingMode(mode)} className="mt-1" />
+              <span><span className="block font-semibold">{label}</span><span className="text-xs text-gray-600">{description}</span></span>
+            </label>
+          ))}
+        </fieldset>
+        {!pricingMode && <p className="text-xs text-gray-600">This product uses its existing pricing settings. Select a pricing type to use one method.</p>}
+        {errors.base_price && <p role="alert" className="text-xs text-rose-700">{errors.base_price}</p>}
         {/* Physical Weight-Based Pricing (Optional Pricing) */}
-        <div className="bg-white p-5 rounded-2xl border border-gray-200/90 shadow-2xs space-y-4">
+        <div hidden={Boolean(pricingMode)} className="bg-white p-5 rounded-2xl border border-gray-200/90 shadow-2xs space-y-4">
           <div className="flex flex-wrap items-center justify-between border-b border-gray-100 pb-3 gap-2">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center shadow-xs">
@@ -2150,6 +2265,7 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
                                 type="number"
                                 step={0.1}
                                 min={0}
+                                placeholder="Enter weight"
                                 value={tier.min_weight_kg}
                                 onChange={(e) => updateWeightTier(tIdx, 'min_weight_kg', e.target.value)}
                                 className="w-24 h-7 px-2 border border-gray-300 rounded text-xs"
@@ -2173,6 +2289,7 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
                                   type="number"
                                   step={0.01}
                                   min={0}
+                                  placeholder="Enter price"
                                   value={tier.price_per_kg}
                                   onChange={(e) => updateWeightTier(tIdx, 'price_per_kg', e.target.value)}
                                   className="w-24 h-7 px-2 border border-gray-300 rounded text-xs"
@@ -2202,7 +2319,7 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
         </div>
 
         {/* Square Meter (m²) Pricing Panel */}
-        <div className="p-4 bg-gradient-to-r from-amber-50/60 via-white to-amber-50/30 border border-amber-200/90 rounded-2xl space-y-3.5 shadow-2xs">
+        <div hidden={Boolean(pricingMode && pricingMode !== 'square_metre')} className="p-4 bg-gradient-to-r from-amber-50/60 via-white to-amber-50/30 border border-amber-200/90 rounded-2xl space-y-3.5 shadow-2xs">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-100 pb-3">
             <div className="flex items-center gap-3">
               <div className="w-8 h-8 rounded-lg bg-amber-500 text-white flex items-center justify-center shadow-xs">
@@ -2234,6 +2351,7 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
                 <input
                   type="checkbox"
                   checked={sqmPricingEnabled}
+                  disabled={Boolean(pricingMode)}
                   onChange={(e) => toggleSqmPricing(e.target.checked)}
                   className="sr-only peer"
                 />
@@ -2247,6 +2365,42 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
 
           {sqmPricingEnabled ? (
             <div className="space-y-3.5 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-3">
+                <div>
+                  <h5 className="text-xs font-bold text-gray-900">Size Configurations ({sqmConfig.sizes?.length ?? 0})</h5>
+                  <p className="mt-0.5 text-[11px] text-gray-600">Offer saved sizes at this product’s square metre rate.</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className={configurationPresetClass} onClick={() => addAreaSize('Pull-Up Banner', 850, 2000)}>
+                    <Plus className="h-3.5 w-3.5" /> Pull-Up Banner (850 × 2000 mm)
+                  </button>
+                  <button type="button" className={configurationPresetClass} onClick={() => addAreaSize('Large Banner', 2000, 1000)}>
+                    <Plus className="h-3.5 w-3.5" /> Large Banner (2000 × 1000 mm)
+                  </button>
+                  <button type="button" className={addConfigurationClass} onClick={() => addAreaSize()}>
+                    <Plus className="h-4 w-4" /> Add Configuration
+                  </button>
+                </div>
+              </div>
+              {sqmConfig.sizes?.map((size, index) => (
+                <div key={size.id} className="grid items-end gap-2 rounded-lg border border-gray-200 bg-white p-3 sm:grid-cols-[1fr_1fr_1fr_auto_auto]">
+                  <label className="space-y-1 text-xs font-semibold text-gray-700">
+                    <span>Size name</span>
+                    <input value={size.name} maxLength={100} onChange={(event) => updateAreaSize(size.id, { name: event.target.value })}
+                      placeholder="Enter size name" className="h-[38px] w-full rounded-lg border border-gray-300 px-3 text-sm" />
+                  </label>
+                  <AdminNumberInput id={`area-width-${size.id}`} label="Width (mm)" placeholder="Enter width" min={0.01} step={0.01}
+                    value={size.width_mm} onChange={(width) => updateAreaSize(size.id, { width_mm: width })} />
+                  <AdminNumberInput id={`area-height-${size.id}`} label="Height (mm)" placeholder="Enter height" min={0.01} step={0.01}
+                    value={size.height_mm} onChange={(height) => updateAreaSize(size.id, { height_mm: height })} />
+                  <button type="button" className={configurationPresetClass} disabled={!(Number(size.width_mm) > 0 && Number(size.height_mm) > 0)}
+                    onClick={() => { setPreviewWidth(size.width_mm); setPreviewHeight(size.height_mm); }}>Preview</button>
+                  <button type="button" aria-label={`Remove size ${size.name || index + 1}`} className="rounded-lg p-2 text-gray-500 hover:text-rose-700"
+                    onClick={() => editSqmPricing((config) => ({ ...config, sizes: config.sizes?.filter((option) => option.id !== size.id) }))}>
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              ))}
               <FormGrid cols={3} gap="md">
                 <AdminNumberInput
                   label="Rate per m² ($ / m²)"
@@ -2278,12 +2432,33 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
                   min={0}
                   value={sqmConfig.setup_fee ?? ''}
                   onChange={(val) => updateSqmField('setup_fee', val)}
-                  helperText="Fixed one-time handling / cutting charge added per item."
+                  helperText="One-time setup charge per order."
                 />
               </FormGrid>
 
               {/* Dynamic Live Area Estimation Bar */}
-              {sqmCalculations ? (
+              {pricingMode === 'square_metre' ? (
+                <div className="space-y-3">
+                  <FormGrid cols={2} gap="md">
+                    <AdminNumberInput label="Preview width" placeholder="Enter width" suffix="mm" min={0.01} step={0.01} value={areaWidth} onChange={setPreviewWidth} />
+                    <AdminNumberInput label="Preview height" placeholder="Enter height" suffix="mm" min={0.01} step={0.01} value={areaHeight} onChange={setPreviewHeight} />
+                  </FormGrid>
+                  {Number(areaWidth) > 0 && Number(areaHeight) > 0 && Number(sqmConfig.price_per_sqm) > 0 ? (
+                    <>
+                      <p className="text-xs text-slate-600">{previewArea.toFixed(4)} m² per {unitLabel} · {billablePreviewArea.toFixed(4)} m² billable</p>
+                      <PricingPreview
+                        quantity={quantityPreview}
+                        minimum={minimumQuantity}
+                        quantities={[1, 2, 3, 5, 10].map((quantity) => quantity + minimumQuantity - 1)}
+                        unitLabel={unitLabel}
+                        unitPrice={billablePreviewArea * Number(sqmConfig.price_per_sqm)}
+                        setupFee={Number(sqmConfig.setup_fee) || 0}
+                        onQuantityChange={setPreviewQuantity}
+                      />
+                    </>
+                  ) : <p className="text-xs text-slate-600">Enter a rate, width and height to preview pricing.</p>}
+                </div>
+              ) : sqmCalculations ? (
                 <div className="p-3 bg-gradient-to-r from-amber-50 via-white to-amber-50/50 border border-amber-200/90 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs shadow-2xs">
                   <div className="flex items-center gap-2">
                     <span className="font-bold text-amber-900 flex items-center gap-1.5">
@@ -2326,7 +2501,7 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
         </div>
 
         {/* ─── PRINTING CONFIGURATION PRICING PANEL (Collapsible) ─────────── */}
-        <div className="border border-sky-200/90 bg-sky-50/30 rounded-2xl overflow-hidden transition-all shadow-2xs">
+        <div hidden={Boolean(pricingMode && pricingMode !== 'paper')} className="border border-sky-200/90 bg-sky-50/30 rounded-2xl overflow-hidden transition-all shadow-2xs">
           {/* Header Bar with Toggle & Accordion */}
           <div className="p-4 bg-gradient-to-r from-sky-50/90 to-white flex items-center justify-between gap-4 border-b border-sky-100">
             <div className="flex items-center gap-3">
@@ -2360,6 +2535,7 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
                 <input
                   type="checkbox"
                   checked={printingEnabled}
+                  disabled={Boolean(pricingMode)}
                   onChange={(e) => togglePrintingEnabled(e.target.checked)}
                   className="sr-only peer"
                 />
@@ -2702,8 +2878,8 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
                               >
                                 <strong>{t.quantity} cards</strong>
                                 <span className="text-gray-300">•</span>
-                                <span className="text-emerald-700 font-bold">${t.total_price.toFixed(2)}</span>
-                                <span className="text-gray-400 text-[10px]">(${t.quantity > 0 ? (t.total_price / t.quantity).toFixed(2) : '0.00'}/card)</span>
+                                <span className="text-emerald-700 font-bold">${Number(t.total_price).toFixed(2)}</span>
+                                <span className="text-gray-400 text-[10px]">(${Number(t.quantity) > 0 ? (Number(t.total_price) / Number(t.quantity)).toFixed(2) : '0.00'}/{unitLabel})</span>
                               </span>
                             ))}
                           </div>
@@ -2895,11 +3071,11 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
                               </span>
                               <span className="text-gray-300">•</span>
                               <span className="font-bold text-sky-700">
-                                Fixed total: ${summaryTier.total_price.toFixed(2)}
+                                Fixed total: ${Number(summaryTier.total_price).toFixed(2)}
                               </span>
                               <span className="text-gray-300">•</span>
                               <span className="font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                                Price per {unitSingular}: ${(summaryTier.quantity > 0 ? summaryTier.total_price / summaryTier.quantity : 0).toFixed(2)}
+                                Price per {unitSingular}: ${(Number(summaryTier.quantity) > 0 ? Number(summaryTier.total_price) / Number(summaryTier.quantity) : 0).toFixed(2)}
                               </span>
                               {summaryTier.label && (
                                 <span className="text-gray-500 text-[11px]">({summaryTier.label})</span>
@@ -2909,11 +3085,11 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
                             {/* Quick Quantity Switcher Chips */}
                             <div className="flex items-center gap-1">
                               <span className="text-[10px] text-gray-400 mr-1">Preview tier:</span>
-                              {(activePrintingOption.tiers || []).map((t) => (
+                              {(activePrintingOption.tiers || []).filter(isCompletePrintingTier).map((t) => (
                                 <button
                                   key={t.id || t.quantity}
                                   type="button"
-                                  onClick={() => setSelectedSummaryQty(t.quantity)}
+                                  onClick={() => setSelectedSummaryQty(Number(t.quantity))}
                                   className={`px-2 py-0.5 rounded text-[11px] font-mono transition ${summaryTier.quantity === t.quantity
                                       ? 'bg-sky-600 text-white font-bold'
                                       : 'bg-white text-gray-600 border border-gray-200 hover:bg-gray-100'
@@ -3017,12 +3193,13 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
                                         <AdminNumberInput
                                           min={1}
                                           step={1}
+                                          placeholder="Enter quantity"
                                           value={tier.quantity}
                                           onChange={(val) =>
                                             handleUpdatePrintingTier(
                                               tIdx,
                                               'quantity',
-                                              typeof val === 'number' ? val : 1
+                                              val
                                             )
                                           }
                                         />
@@ -3032,12 +3209,13 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
                                           prefix="$"
                                           step={0.01}
                                           min={0}
+                                          placeholder="Enter price"
                                           value={tier.total_price}
                                           onChange={(val) =>
                                             handleUpdatePrintingTier(
                                               tIdx,
                                               'total_price',
-                                              typeof val === 'number' ? val : 0
+                                              val
                                             )
                                           }
                                         />
@@ -3045,7 +3223,7 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
                                       <td className="py-2 px-4">
                                         <div className="h-9 px-3 bg-gray-50 border border-gray-200 rounded-lg flex items-center justify-between text-xs font-mono text-gray-800">
                                           <span className="font-bold text-emerald-700">${perCard}</span>
-                                          <span className="text-[10px] text-gray-400">/card</span>
+                                          <span className="text-[10px] text-gray-400">/{activePrintingOption.name.toLowerCase().includes('banner') ? 'banner' : unitLabel}</span>
                                         </div>
                                       </td>
                                       <td className="py-2 px-4">
@@ -3271,11 +3449,11 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
                                 </span>
                                 <span className="text-gray-300">•</span>
                                 <span className="font-bold text-sky-700">
-                                  Fixed total: ${gsmSummaryTier.total_price.toFixed(2)}
+                                  Fixed total: ${Number(gsmSummaryTier.total_price).toFixed(2)}
                                 </span>
                                 <span className="text-gray-300">•</span>
                                 <span className="font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                                  Price per card: ${(gsmSummaryTier.quantity > 0 ? gsmSummaryTier.total_price / gsmSummaryTier.quantity : 0).toFixed(2)}
+                                  Price per card: ${(Number(gsmSummaryTier.quantity) > 0 ? Number(gsmSummaryTier.total_price) / Number(gsmSummaryTier.quantity) : 0).toFixed(2)}
                                 </span>
                                 {gsmSummaryTier.label && (
                                   <span className="text-gray-500 text-[11px]">({gsmSummaryTier.label})</span>
@@ -3285,11 +3463,11 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
                               {/* Quick Quantity Switcher Chips */}
                               <div className="flex items-center gap-1">
                                 <span className="text-[10px] text-gray-400 mr-1">Preview tier:</span>
-                                {(activeGsmCurrentTiers || []).map((t) => (
+                                {activeGsmCurrentTiers.filter(isCompletePrintingTier).map((t) => (
                                   <button
                                     key={t.id || t.quantity}
                                     type="button"
-                                    onClick={() => setSelectedGsmSummaryQty(t.quantity)}
+                                    onClick={() => setSelectedGsmSummaryQty(Number(t.quantity))}
                                     className={`px-2 py-0.5 rounded text-[11px] font-mono transition ${gsmSummaryTier?.quantity === t.quantity
                                         ? 'bg-sky-600 text-white font-bold'
                                         : 'bg-white text-gray-600 border border-gray-200 hover:bg-gray-100'
@@ -3416,12 +3594,13 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
                                             <AdminNumberInput
                                               min={1}
                                               step={1}
+                                              placeholder="Enter quantity"
                                               value={tier.quantity}
                                               onChange={(val) =>
                                                 handleUpdateGsmTier(
                                                   tIdx,
                                                   'quantity',
-                                                  typeof val === 'number' ? val : 1
+                                                  val
                                                 )
                                               }
                                             />
@@ -3431,12 +3610,13 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
                                               prefix="$"
                                               step={0.01}
                                               min={0}
+                                              placeholder="Enter price"
                                               value={tier.total_price}
                                               onChange={(val) =>
                                                 handleUpdateGsmTier(
                                                   tIdx,
                                                   'total_price',
-                                                  typeof val === 'number' ? val : 0
+                                                  val
                                                 )
                                               }
                                             />
@@ -3444,7 +3624,7 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
                                           <td className="py-2 px-4">
                                             <div className="h-9 px-3 bg-gray-50 border border-gray-200 rounded-lg flex items-center justify-between text-xs font-mono text-gray-800">
                                               <span className="font-bold text-emerald-700">${perCard}</span>
-                                              <span className="text-[10px] text-gray-400">/card</span>
+                                              <span className="text-[10px] text-gray-400">/{unitLabel}</span>
                                             </div>
                                           </td>
                                           <td className="py-2 px-4">
@@ -3511,7 +3691,7 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
         </div>
 
         {/* ─── FOLDING ADD-ON PRICING PANEL (Collapsible) ───────────────────── */}
-        <div className="border border-indigo-200/80 bg-indigo-50/30 rounded-2xl overflow-hidden transition-all shadow-2xs">
+        <div hidden={Boolean(pricingMode && pricingMode !== 'paper')} className="border border-indigo-200/80 bg-indigo-50/30 rounded-2xl overflow-hidden transition-all shadow-2xs">
           {/* Header Bar with Toggle & Accordion */}
           <div className="p-4 bg-gradient-to-r from-indigo-50/90 to-white flex items-center justify-between gap-4 border-b border-indigo-100">
             <div className="flex items-center gap-3">
@@ -3886,9 +4066,10 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
                               prefix="$"
                               step={0.01}
                               min={0}
-                              value={activeFoldingOption.charge ?? 0}
+                              placeholder="Enter folding charge"
+                              value={activeFoldingOption.charge ?? ''}
                               onChange={(val) =>
-                                updateActiveFoldingOption({ charge: typeof val === 'number' ? val : 0 })
+                                updateActiveFoldingOption({ charge: val })
                               }
                               helperText="Flat finisher setup fee added once regardless of quantity."
                             />
@@ -3906,9 +4087,10 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
                               prefix="$"
                               step={0.001}
                               min={0}
-                              value={activeFoldingOption.charge ?? 0}
+                              placeholder="Enter folding charge"
+                              value={activeFoldingOption.charge ?? ''}
                               onChange={(val) =>
-                                updateActiveFoldingOption({ charge: typeof val === 'number' ? val : 0 })
+                                updateActiveFoldingOption({ charge: val })
                               }
                               helperText="Charged for each folded sheet produced."
                             />
@@ -3983,12 +4165,13 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
                                       <td className="py-2 px-4">
                                         <AdminNumberInput
                                           min={1}
+                                          placeholder="Enter quantity"
                                           value={tier.min_quantity}
                                           onChange={(val) =>
                                             handleUpdateFoldingTier(
                                               tIdx,
                                               'min_quantity',
-                                              typeof val === 'number' ? val : 1
+                                              val
                                             )
                                           }
                                         />
@@ -3996,7 +4179,7 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
                                       <td className="py-2 px-4">
                                         <AdminNumberInput
                                           placeholder="No limit"
-                                          min={tier.min_quantity}
+                                          min={Number(tier.min_quantity) || 1}
                                           value={tier.max_quantity ?? ''}
                                           onChange={(val) =>
                                             handleUpdateFoldingTier(
@@ -4012,12 +4195,13 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
                                           prefix="$"
                                           step={0.01}
                                           min={0}
+                                          placeholder="Enter charge"
                                           value={tier.charge}
                                           onChange={(val) =>
                                             handleUpdateFoldingTier(
                                               tIdx,
                                               'charge',
-                                              typeof val === 'number' ? val : 0
+                                              val
                                             )
                                           }
                                         />
@@ -4060,19 +4244,42 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
         </div>
 
         {/* ─── QUANTITY TIER PRICING MATRIX (Unchanged standard product pricing tiers) ─── */}
-        <div className="space-y-3 border-t border-gray-100 pt-5">
-          <div className="flex items-center justify-between">
+        <div hidden={Boolean(pricingMode && pricingMode !== 'quantity')} className="space-y-3 border-t border-gray-100 pt-5">
+          {pricingMode === 'quantity' && (
+            <AdminNumberInput
+              label="Base price per unit (excl. GST)"
+              prefix="$"
+              min={0}
+              step={0.0001}
+              placeholder="Enter unit price"
+              value={formData.base_price}
+              onChange={(value) => setFormData((prev) => ({ ...prev, base_price: value }))}
+            />
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-3">
             <div>
               <span className="block text-xs font-semibold text-gray-700 select-none">
                 Quantity Tier Pricing Matrix ({pricingTiersSafe.length})
               </span>
               <p className="text-[11px] text-gray-400 mt-0.5">
-                Automatically applies volume rate discounts when customers order larger quantities.
+                {pricingMode === 'quantity'
+                  ? 'The per-unit rate changes when the order reaches the next quantity tier.'
+                  : 'Automatically applies volume rate discounts when customers order larger quantities.'}
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
-              <button
+            <div className="flex flex-wrap items-center gap-2">
+              {pricingMode === 'quantity' && (
+                <>
+                  <button type="button" className={configurationPresetClass} onClick={() => addQuantityPreset([100, 250, 500, 1000])}>
+                    <Plus className="h-3.5 w-3.5" /> Sticker Tiers (100–1,000)
+                  </button>
+                  <button type="button" className={configurationPresetClass} onClick={() => addQuantityPreset([250, 500, 1000, 2500])}>
+                    <Plus className="h-3.5 w-3.5" /> Label Tiers (250–2,500)
+                  </button>
+                </>
+              )}
+              {(!pricingMode || unitLabel === 'banner') && <button
                 type="button"
                 onClick={handleApplyBannerVolumeTiers}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-sky-700 bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 transition shadow-2xs"
@@ -4080,18 +4287,29 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
               >
                 <Sparkles className="w-3.5 h-3.5 text-amber-500" />
                 <span>Banner Volume Tiers (1-10+)</span>
-              </button>
+              </button>}
 
               <button
                 type="button"
                 onClick={addPricingTier}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-600 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100/70 transition-colors shadow-2xs"
+                className={addConfigurationClass}
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Add Tier</span>
+                <span>Add Configuration</span>
               </button>
             </div>
           </div>
+
+          {pricingMode === 'quantity' && (
+            <PricingPreview
+              quantity={quantityPreview}
+              minimum={minimumQuantity}
+              quantities={quantityPreviewChoices}
+              unitLabel={unitLabel}
+              unitPrice={Number(quantityUnitPrice)}
+              onQuantityChange={setPreviewQuantity}
+            />
+          )}
 
           {pricingTiersSafe.length > 0 ? (
             <div className="overflow-x-auto border border-gray-200 rounded-xl">
@@ -4099,8 +4317,9 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
                 <thead className="bg-gray-50/80 text-gray-600 uppercase text-[10px] font-bold tracking-wider border-b border-gray-200">
                   <tr>
                     <th className="py-3 px-4">Min Quantity</th>
-                    <th className="py-3 px-4">Max Quantity</th>
-                    <th className="py-3 px-4">Price per Unit</th>
+                    {!pricingMode && <th className="py-3 px-4">Max Quantity</th>}
+                    <th className="py-3 px-4">Price per {unitLabel}</th>
+                    {pricingMode === 'quantity' && <th className="py-3 px-4">Tier Starting Total (excl. GST)</th>}
                     <th className="py-3 px-4 text-right">Action</th>
                   </tr>
                 </thead>
@@ -4110,30 +4329,33 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
                       <td className="py-2 px-4 w-44">
                         <AdminNumberInput
                           min={1}
+                          placeholder="Enter quantity"
                           value={tier.minQuantity}
                           onChange={(val) =>
-                            updateTier(idx, 'minQuantity', typeof val === 'number' ? val : 1)
+                            updateTier(idx, 'minQuantity', val)
                           }
                         />
                       </td>
-                      <td className="py-2 px-4 w-44">
+                      {!pricingMode && <td className="py-2 px-4 w-44">
                         <AdminNumberInput
                           placeholder="No limit"
-                          min={tier.minQuantity}
+                          min={Number(tier.minQuantity) || 1}
                           value={tier.maxQuantity ?? ''}
                           onChange={(val) => updateTier(idx, 'maxQuantity', val)}
                         />
-                      </td>
+                      </td>}
                       <td className="py-2 px-4 w-44">
                         <AdminNumberInput
                           prefix="$"
                           step={0.001}
+                          placeholder="Enter price"
                           value={tier.price}
                           onChange={(val) =>
-                            updateTier(idx, 'price', typeof val === 'number' ? val : 0)
+                            updateTier(idx, 'price', val)
                           }
                         />
                       </td>
+                      {pricingMode === 'quantity' && <td className="py-2 px-4 tabular-nums">${(Number(tier.minQuantity) * Number(tier.price)).toFixed(2)}</td>}
                       <td className="py-2 px-4 text-right">
                         <button
                           type="button"

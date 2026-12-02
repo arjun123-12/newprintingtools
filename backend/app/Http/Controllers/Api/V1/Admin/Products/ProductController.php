@@ -93,12 +93,15 @@ class ProductController extends Controller
         ], 201);
     }
     
-    public function index(Request $request): JsonResponse
+    public function index(Request $request, bool $publicCatalog = false): JsonResponse
     {
         $relations = $request->boolean('summary')
             ? ['category', 'categories', 'images', 'pricingMatrices']
             : ['category', 'categories', 'images', 'sides.printAreas', 'attributes.values', 'pricingMatrices'];
         $query = Product::with($relations);
+        if ($publicCatalog) {
+            $query->where('is_active', true);
+        }
 
         if ($request->filled('category')) {
             $cat = (string) $request->input('category');
@@ -109,7 +112,7 @@ class ProductController extends Controller
             });
         }
 
-        if ($request->query('status') === 'archived' || $request->boolean('archived')) {
+        if (!$publicCatalog && ($request->query('status') === 'archived' || $request->boolean('archived'))) {
             $query->onlyTrashed()->orderByDesc('deleted_at');
         } else {
             $query->orderByDesc('created_at');
@@ -124,18 +127,18 @@ class ProductController extends Controller
 
         // The public catalog is the same for every visitor; keep it briefly in
         // browser/CDN caches. Admin and archived catalog responses stay private.
-        if ($request->user() || $request->query('status') === 'archived' || $request->boolean('archived')) {
+        if (!$publicCatalog || $request->user()) {
             return $response->header('Cache-Control', 'private, no-store');
         }
 
         return $response->header('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
     }
 
-    public function show(string $id): JsonResponse
+    public function show(string $id, bool $publicCatalog = false): JsonResponse
     {
         $product = Product::with(['category', 'categories', 'images', 'sides.printAreas', 'attributes.values', 'pricingMatrices'])
-            ->where('id', $id)
-            ->orWhere('slug', $id)
+            ->when($publicCatalog, fn ($query) => $query->where('is_active', true))
+            ->where(fn ($query) => $query->where('id', $id)->orWhere('slug', $id))
             ->firstOrFail();
 
         return response()->json([
@@ -216,7 +219,7 @@ class ProductController extends Controller
             }
 
             if ($attributesData !== null || $pricingTiersData !== null) {
-                $this->syncProductRelations($product, $attributesData ?? [], $pricingTiersData ?? []);
+                $this->syncProductRelations($product, $attributesData ?? [], $pricingTiersData);
             }
         });
         
@@ -229,7 +232,7 @@ class ProductController extends Controller
         ]);
     }
 
-    protected function syncProductRelations(Product $product, array $attributesData, array $pricingTiersData): void
+    protected function syncProductRelations(Product $product, array $attributesData, ?array $pricingTiersData): void
     {
         // 1. Sync Dynamic Attributes & Values
         if (!empty($attributesData)) {
@@ -273,7 +276,7 @@ class ProductController extends Controller
         }
 
         // 2. Sync Quantity Pricing Matrices
-        if (!empty($pricingTiersData)) {
+        if ($pricingTiersData !== null) {
             $product->pricingMatrices()->delete();
             foreach ($pricingTiersData as $tier) {
                 $minQty = (int) ($tier['minQuantity'] ?? 0);
@@ -795,7 +798,12 @@ class ProductController extends Controller
             $printingPricing = json_decode($printingPricing, true);
         }
 
-        if (!empty($printingPricing) && is_array($printingPricing)) {
+        $mode = $printingPricing['mode'] ?? null;
+        if ($mode === 'square_metre') {
+            return round((float) ($printingPricing['sqm_pricing']['price_per_sqm'] ?? 0), 2);
+        }
+
+        if (($mode === null || $mode === 'paper') && !empty($printingPricing) && is_array($printingPricing)) {
             $gsmOptions = $printingPricing['gsm_options'] ?? [];
             if (!empty($gsmOptions) && is_array($gsmOptions)) {
                 $minPrice = 0.0;
@@ -840,7 +848,7 @@ class ProductController extends Controller
             }
         }
 
-        if (!empty($pricingTiersData) && is_array($pricingTiersData)) {
+        if (($mode === null || $mode === 'quantity') && !empty($pricingTiersData)) {
             $minTier = 0.0;
             foreach ($pricingTiersData as $tier) {
                 $p = (float) ($tier['price'] ?? $tier['unit_price_ex_gst'] ?? 0);

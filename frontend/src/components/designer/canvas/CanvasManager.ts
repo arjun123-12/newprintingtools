@@ -646,8 +646,8 @@ export class CanvasManager {
 
     // Keep only the normal paper shadow. Never paint an opaque bleed band here,
     // otherwise objects visible between black trim and red bleed can be covered.
-    wrapper.style.boxShadow =
-      '0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1)';
+    wrapper.style.boxShadow = this.guides.getSettings().artworkShape === 'circle' ? 'none'
+      : '0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1)';
 
     // Fabric owns the actual artwork background, including bleed.
     wrapper.style.backgroundImage = 'none';

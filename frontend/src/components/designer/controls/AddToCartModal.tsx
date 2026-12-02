@@ -10,13 +10,13 @@ import {
   Loader2,
   Sparkles,
   ArrowRight,
-  ShieldCheck,
   Package,
 } from 'lucide-react';
 import { apiClient } from '@/services/api/client';
 import { cartService } from '@/services/cartService';
 import { useEnquiry } from '@/context/EnquiryContext';
 import { safeLocalStorage } from '@/utils/storageHelper';
+import type { AreaSizeConfiguration, ProductPricingMode } from '@/components/admin/products/productForm/types';
 
 import {
   DEFAULT_PAPER_STOCKS,
@@ -88,6 +88,12 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
   const isInline = Boolean(prepareArtwork);
 
   const [quantity, setQuantity] = useState(100);
+  const [pricingMode, setPricingMode] = useState<ProductPricingMode>();
+  const [minQuantity, setMinQuantity] = useState(1);
+  const [quantityTiers, setQuantityTiers] = useState<number[]>([]);
+  const [areaWidth, setAreaWidth] = useState('');
+  const [areaHeight, setAreaHeight] = useState('');
+  const [areaSizes, setAreaSizes] = useState<AreaSizeConfiguration[]>([]);
   const [selectedGsmId, setSelectedGsmId] = useState<string>('');
   const [gsmOptions, setGsmOptions] = useState<any[]>([]);
   const [printingSide, setPrintingSide] = useState<string>('');
@@ -99,14 +105,10 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
     gstAmount: number;
     totalIncGst: number;
     unitPriceExGst: number;
-    perCardPrice?: number;
     printingPrice?: number;
     foldingCharge?: number;
     foldingName?: string;
-    isPrintingConfig?: boolean;
-    configName?: string;
-    gsmName?: string;
-      sideCount?: number;
+    sideCount?: number;
   } | null>(null);
 
   const [configuredProductId, setConfiguredProductId] = useState<string | null>(null);
@@ -123,6 +125,7 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
     // Standalone designer flow: do not call GET /api/v1/products/default
     if (!shouldFetchProductConfiguration(productId)) {
       const standalone = getStandaloneDesignerOptions();
+      setPricingMode(undefined);
       setGsmOptions(standalone.gsmOptions);
       setSelectedGsmId(standalone.defaultGsmId);
       setPrintingOptions(standalone.printingOptions);
@@ -141,8 +144,28 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
         if (!p) throw new Error('Product configuration is unavailable.');
         if (!isMounted) return;
 
+        const printing = p.printing_pricing;
+        const mode: ProductPricingMode | undefined = printing?.mode;
+        const usesPaper = !mode || mode === 'paper';
+        const minimum = Number(p.min_quantity) || 1;
+        setPricingMode(mode);
+        setMinQuantity(minimum);
+        const tiers: { minQuantity: number }[] = Array.isArray(p.pricing_tiers) ? p.pricing_tiers : [];
+        setQuantityTiers(tiers.map((tier) => Number(tier.minQuantity))
+          .filter((value) => Number.isInteger(value) && value >= minimum)
+          .sort((a, b) => a - b));
+        setAreaWidth(p.width_mm ? String(p.width_mm) : '');
+        setAreaHeight(p.height_mm ? String(p.height_mm) : '');
+        const configuredSizes: AreaSizeConfiguration[] = Array.isArray(printing?.sqm_pricing?.sizes) ? printing.sqm_pricing.sizes : [];
+        setAreaSizes(mode === 'square_metre' ? configuredSizes.filter((size) =>
+          size.name && Number(size.width_mm) > 0 && Number(size.height_mm) > 0) : []);
+        if (mode === 'quantity' || mode === 'square_metre') setQuantity(minimum);
+
         // 1. GSM Options
-        if (p?.printing_pricing?.gsm_options && Array.isArray(p.printing_pricing.gsm_options)) {
+        if (!usesPaper) {
+          setGsmOptions([]);
+          setSelectedGsmId('');
+        } else if (Array.isArray(printing?.gsm_options)) {
           const activeGsm = p.printing_pricing.gsm_options.filter(
             (o: any) => o.is_active !== false && o.active !== false
           );
@@ -159,13 +182,12 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
           setSelectedGsmId(DEFAULT_PAPER_STOCKS[0].id);
         }
 
-        const printing = p.printing_pricing;
         const configuredSides = Array.isArray(printing?.options) ? printing.options : [];
-        const activeOptions = printing?.enabled ? configuredSides.filter((option: any) =>
+        const activeOptions = usesPaper && printing?.enabled ? configuredSides.filter((option: any) =>
           option.is_active !== false && option.active !== false
         ).map((option: any) => ({ ...option, id: option.id || option.side_type || option.name })).filter((option: any) => option.id) : [];
 
-        if (printing?.enabled && configuredSides.length === 0 && Array.isArray(printing.gsm_options)) {
+        if (usesPaper && printing?.enabled && configuredSides.length === 0 && Array.isArray(printing.gsm_options)) {
           for (const [id, name] of [['front_only', 'Single-sided'], ['front_back', 'Double-sided']]) {
             if (printing.gsm_options.some((stock: any) => stock.is_active !== false && stock.active !== false
               && (stock.side_tiers?.[id]?.length || stock.sides?.[id]?.tiers?.length))) {
@@ -186,7 +208,7 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
         setPrintingSide(defaultSide?.id ?? '');
 
         // 3. Folding Options
-        if (p?.folding_pricing?.enabled) {
+        if (usesPaper && p?.folding_pricing?.enabled) {
           const rawOpts = p.folding_pricing.options;
           let list: any[] = [];
           if (Array.isArray(rawOpts)) {
@@ -229,9 +251,12 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
   const currentPrintingConfig = printingOptions.find((o) => o.id === printingSide) || printingOptions[0] || null;
   const activeFoldingObj = foldingOptions.find((f) => f.id === selectedFolding) || null;
   const selectedSideCount = pricing?.sideCount ?? (isDoubleSidedPrintingOption(currentPrintingConfig) ? 2 : 1);
+  const usesCustomQuantity = pricingMode === 'quantity' || pricingMode === 'square_metre';
 
   // Available quantities based on selected GSM and printing configuration
   const availableQuantities = React.useMemo(() => {
+    if (pricingMode === 'quantity') return quantityTiers;
+    if (pricingMode === 'square_metre') return [];
     const sideType = currentPrintingConfig?.side_type ||
       (isDoubleSidedPrintingOption(currentPrintingConfig) ? 'front_back' : 'front_only');
     const sideTiers = activeGsmObj?.side_tiers;
@@ -244,28 +269,41 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
       .map((tier: any) => Number(tier.quantity || tier.min_quantity || tier.minQuantity))
       .filter((value: number) => Number.isInteger(value) && value > 0)));
     return quantities.length ? quantities.sort((a, b) => a - b) : QUANTITY_OPTIONS;
-  }, [activeGsmObj, printingSide, currentPrintingConfig]);
+  }, [activeGsmObj, printingSide, currentPrintingConfig, pricingMode, quantityTiers]);
 
   // When options change, ensure quantity matches an available tier
   useEffect(() => {
-    if (availableQuantities.length > 0 && !availableQuantities.includes(quantity)) {
+    if (!usesCustomQuantity && availableQuantities.length > 0 && !availableQuantities.includes(quantity)) {
       setQuantity(availableQuantities[0]);
     }
-  }, [availableQuantities, quantity]);
+  }, [availableQuantities, quantity, usesCustomQuantity]);
 
   const selectedOptions = React.useMemo(() => ({
     ...(selectedGsmId ? { gsm_id: selectedGsmId } : {}),
-    paper_stock: activeGsmObj?.name || activeGsmObj?.stock_name || 'Standard',
+    ...(!usesCustomQuantity ? { paper_stock: activeGsmObj?.name || activeGsmObj?.stock_name || 'Standard' } : {}),
+    ...(pricingMode === 'square_metre' ? { width_mm: Number(areaWidth), height_mm: Number(areaHeight) } : {}),
     ...(printingSide ? { printing_side_id: printingSide } : {}),
     ...(selectedFolding && selectedFolding !== 'no_fold' ? { folding_style: selectedFolding } : {}),
-  }), [activeGsmObj, selectedGsmId, printingSide, selectedFolding]);
+  }), [activeGsmObj, selectedGsmId, printingSide, selectedFolding, usesCustomQuantity, pricingMode, areaWidth, areaHeight]);
 
   const quoteKey = JSON.stringify([productId, quantity, selectedOptions]);
+  const validQuantity = usesCustomQuantity
+    ? Number.isInteger(quantity) && quantity >= minQuantity && quantity <= 100000
+    : availableQuantities.includes(quantity);
+  const validDimensions = pricingMode !== 'square_metre' || (Number(areaWidth) > 0 && Number(areaHeight) > 0);
   const [quotedOptions, setQuotedOptions] = useState<string | null>(null);
+  const currentPrice = quotedOptions === quoteKey ? pricing : null;
+  const priceText = (amount: number | undefined, decimals = 2) =>
+    loadingPrice ? '…' : amount === undefined ? '—' : `$${amount.toFixed(decimals)}`;
 
   // Fetch dynamic authoritative price whenever quantity, GSM, printingSide, or folding changes
   useEffect(() => {
-    if (!isOpen || !productId || !productReady || !availableQuantities.includes(quantity)) return;
+    if (!isOpen || !productId || !productReady || !validQuantity || !validDimensions) {
+      setLoadingPrice(false);
+      setPricing(null);
+      setQuotedOptions(null);
+      return;
+    }
 
     if (!shouldFetchProductConfiguration(productId)) {
       setLoadingPrice(false);
@@ -295,13 +333,9 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
             gstAmount: Number(d.gst_amount || 0),
             totalIncGst: Number(d.total_inc_gst || 0),
             unitPriceExGst: Number(d.unit_price_ex_gst || 0),
-            perCardPrice: printingDetails.per_card_price || (quantity > 0 ? Number(printingDetails.fixed_total_price || d.subtotal_ex_gst) / quantity : 0),
-            printingPrice: Number(printingDetails.fixed_total_price ?? d.subtotal_ex_gst),
+            printingPrice: Number(d.base_printing_subtotal_ex_gst ?? d.subtotal_ex_gst),
             foldingCharge: Number(foldingDetails.charge_ex_gst ?? foldingDetails.folding_charge ?? 0),
             foldingName: foldingDetails.style_name || activeFoldingObj?.name,
-            isPrintingConfig: Boolean(printingDetails.enabled),
-            configName: printingDetails.option_name,
-            gsmName: printingDetails.gsm_name || activeGsmObj?.name,
             sideCount: isDoubleSidedPrintingOption({
               ...printingDetails,
               name: printingDetails.option_name || currentPrintingConfig?.name,
@@ -311,7 +345,7 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
         }
       } catch (err: any) {
         if (isMounted) {
-          const msg = err.response?.data?.message || err.message || 'Live pricing calculation failed';
+          const msg = err.response?.data?.errors?.pricing?.[0] || err.response?.data?.message || err.message || 'Live pricing calculation failed';
           console.warn('Live pricing calculation failed:', msg);
           setError(msg);
         }
@@ -325,11 +359,12 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [isOpen, productId, quantity, selectedOptions, availableQuantities, activeGsmObj, activeFoldingObj, currentPrintingConfig, productReady, quoteKey]);
+  }, [isOpen, productId, quantity, selectedOptions, validQuantity, validDimensions, activeGsmObj, activeFoldingObj, currentPrintingConfig, productReady, quoteKey]);
 
   const { openEnquiryModal, isAdmin } = useEnquiry();
 
   const handleAddToCart = async () => {
+    if (usesCustomQuantity && (!validQuantity || !validDimensions)) return;
     if (submitting || ((isAdmin || prepareArtwork) && shouldFetchProductConfiguration(productId) && quotedOptions !== quoteKey)) return;
 
     if (!isAdmin && !prepareArtwork) {
@@ -342,6 +377,7 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
           gsm: activeGsmObj?.name || activeGsmObj?.stock_name,
           printing_sides: currentPrintingConfig?.name || printingSide,
           folding: activeFoldingObj?.name || selectedFolding,
+          size: pricingMode === 'square_metre' ? `${areaWidth} × ${areaHeight} mm` : undefined,
         },
       });
       return;
@@ -532,6 +568,11 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
                   Select Print Quantity {printingOptions.length > 0 && <span className="text-[10px] text-sky-600 font-normal lowercase">(configured packages)</span>}
                 </label>
+                {usesCustomQuantity && (
+                  <input aria-label="Print quantity" type="number" min={minQuantity} max={100000} step={1}
+                    value={quantity || ''} onChange={(event) => setQuantity(Number(event.target.value))}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                )}
                 <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
                   {availableQuantities.map((qty: number) => (
                     <button
@@ -550,8 +591,35 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
                 </div>
               </div>
 
+              {pricingMode === 'square_metre' && (
+                <div className="grid grid-cols-2 gap-3">
+                  {areaSizes.length > 0 && (
+                    <div className="col-span-2 flex flex-wrap gap-2" aria-label="Choose a standard print size">
+                      {areaSizes.map((size) => (
+                        <button key={size.id} type="button"
+                          aria-pressed={Number(areaWidth) === Number(size.width_mm) && Number(areaHeight) === Number(size.height_mm)}
+                          onClick={() => { setAreaWidth(String(size.width_mm)); setAreaHeight(String(size.height_mm)); }}
+                          className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:border-sky-500 aria-pressed:border-sky-600 aria-pressed:bg-sky-50">
+                          {size.name} · {size.width_mm} × {size.height_mm} mm
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <label className="space-y-1 text-xs font-semibold text-slate-700">
+                    <span>Print width (mm)</span>
+                    <input type="number" min="0.01" step="any" value={areaWidth} onChange={(event) => setAreaWidth(event.target.value)}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                  </label>
+                  <label className="space-y-1 text-xs font-semibold text-slate-700">
+                    <span>Print height (mm)</span>
+                    <input type="number" min="0.01" step="any" value={areaHeight} onChange={(event) => setAreaHeight(event.target.value)}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                  </label>
+                </div>
+              )}
+
               {/* Paper Stock / GSM Options */}
-              <div className="space-y-2">
+              {gsmOptions.length > 0 && <div className="space-y-2">
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
                   Paper Stock &amp; Weight (GSM)
                 </label>
@@ -589,7 +657,7 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
                     </label>
                   ))}
                 </div>
-              </div>
+              </div>}
 
               {/* Folding Options (When folding is configured for product) */}
               {foldingOptions.length > 0 && (
@@ -633,74 +701,69 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
               <div className="p-4 rounded-2xl bg-slate-900 text-white space-y-2.5">
                 <div className="flex items-center justify-between border-b border-slate-800 pb-2">
                   <span className="text-xs font-bold text-slate-300">Live Price Breakdown</span>
-                  <span className="text-[10px] font-semibold text-sky-400 bg-sky-950 px-2 py-0.5 rounded border border-sky-800">
-                    Authoritative Backend Pricing
-                  </span>
                 </div>
 
                 {/* Stock & Sides Summary */}
                 <div className="text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-1 pt-0.5">
                   <span>Selected Specs:</span>
                   <span className="text-slate-200 font-medium">
-                    {activeGsmObj?.name || 'Standard'} • {currentPrintingConfig?.name || 'Single-Sided'} • {quantity.toLocaleString()} qty
+                    {pricingMode === 'square_metre'
+                      ? validDimensions && `${areaWidth} × ${areaHeight} mm · `
+                      : usesCustomQuantity ? '' : `${activeGsmObj?.name || 'Standard'} · ${currentPrintingConfig?.name || 'Single-Sided'} · `}
+                    {quantity.toLocaleString()} qty
                   </span>
                 </div>
 
                 {/* Printing Fixed Total */}
                 <div className="flex items-center justify-between text-xs text-slate-300">
                   <span>
-                    {selectedSideCount === 2 ? 'Double-sided print (Front + Back)' : 'Single-sided print (Front)'} · {quantity.toLocaleString()} pcs:
+                    {usesCustomQuantity ? 'Printing' : selectedSideCount === 2 ? 'Double-sided printing' : 'Single-sided printing'}
                   </span>
                   <span className="font-semibold text-white">
-                    {loadingPrice ? '...' : `$${(pricing?.printingPrice ?? pricing?.subtotalExGst ?? 0).toFixed(2)}`}
+                    {priceText(currentPrice?.printingPrice)}
                   </span>
                 </div>
 
                 {/* Folding Charge */}
-                {pricing && pricing.foldingCharge !== undefined && pricing.foldingCharge > 0 && (
+                {currentPrice && currentPrice.foldingCharge !== undefined && currentPrice.foldingCharge > 0 && (
                   <div className="flex items-center justify-between text-xs text-amber-300">
-                    <span>Folding ({pricing.foldingName || 'Finishing'}):</span>
-                    <span className="font-semibold">+${pricing.foldingCharge.toFixed(2)}</span>
+                    <span>Folding ({currentPrice.foldingName || 'Finishing'}):</span>
+                    <span className="font-semibold">+${currentPrice.foldingCharge.toFixed(2)}</span>
                   </div>
                 )}
 
                 {/* Price per card */}
                 <div className="flex items-center justify-between text-xs text-emerald-400">
-                  <span>Price Per Card (Auto):</span>
+                  <span>Price per unit (ex GST)</span>
                   <span className="font-mono font-bold">
-                    {loadingPrice
-                      ? '...'
-                      : `$${(pricing?.perCardPrice || (quantity > 0 ? (pricing?.printingPrice || 0) / quantity : 0)).toFixed(2)} / card`}
+                    {priceText(currentPrice?.unitPriceExGst, pricingMode === 'quantity' ? 4 : 2)}
                   </span>
                 </div>
 
                 {/* Subtotal Ex GST */}
                 <div className="flex items-center justify-between text-xs text-slate-400 pt-1 border-t border-slate-800/80">
                   <span>Subtotal (ex GST):</span>
-                  <span>{loadingPrice ? '...' : `$${(pricing?.subtotalExGst || 0).toFixed(2)}`}</span>
+                  <span>{priceText(currentPrice?.subtotalExGst)}</span>
                 </div>
 
                 {/* GST */}
                 <div className="flex items-center justify-between text-xs text-slate-400">
                   <span>GST (10% AU):</span>
-                  <span>{loadingPrice ? '...' : `$${(pricing?.gstAmount || 0).toFixed(2)}`}</span>
+                  <span>{priceText(currentPrice?.gstAmount)}</span>
                 </div>
 
                 {/* Total Inc GST */}
                 <div className="pt-2 border-t border-slate-800 flex items-center justify-between">
                   <div>
-                    <span className="text-xs text-slate-300 font-bold block">Final Total Payable</span>
-                    <span className="text-[10px] text-emerald-400 flex items-center gap-1">
-                      <ShieldCheck className="w-3 h-3" />
-                      Free AU Delivery &gt; $150
-                    </span>
+                    <span className="text-xs text-slate-300 font-bold block">Print total incl. GST</span>
+                    <span className="text-[10px] text-slate-400">Delivery calculated separately</span>
                   </div>
 
                   <span className="text-xl font-black text-white">
                     {loadingPrice ? (
                       <Loader2 className="w-5 h-5 animate-spin" />
                     ) : (
-                      `$${(pricing?.totalIncGst || 0).toFixed(2)}`
+                      priceText(currentPrice?.totalIncGst)
                     )}
                   </span>
                 </div>
@@ -710,7 +773,7 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
               <button
                 type="button"
                 onClick={handleAddToCart}
-                disabled={submitting || loadingPrice || Boolean((isAdmin || prepareArtwork) && quotedOptions !== quoteKey && shouldFetchProductConfiguration(productId))}
+                disabled={submitting || loadingPrice || (usesCustomQuantity && (!validQuantity || !validDimensions)) || Boolean((isAdmin || prepareArtwork) && quotedOptions !== quoteKey && shouldFetchProductConfiguration(productId))}
                 className="w-full py-3.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm rounded-xl shadow-lg shadow-emerald-600/20 hover:shadow-xl transition flex items-center justify-center gap-2 disabled:opacity-50"
               >
                 {submitting ? (

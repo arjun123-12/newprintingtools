@@ -26,6 +26,9 @@ export interface CartItemData {
   product_id: string;
   product?: CartItemProduct;
   quantity: number;
+  min_quantity?: number;
+  fixed_quantity?: boolean;
+  quantity_step?: number;
   selected_options: Record<string, any>;
   artwork_id?: string | null;
   artwork?: CartItemArtwork | null;

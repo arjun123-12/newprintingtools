@@ -31,6 +31,7 @@ export const FrontendOptionPreview: React.FC<FrontendOptionPreviewProps> = ({
   foldingPricing,
   printingPricing,
 }) => {
+  const showPriceEstimate = printingPricing?.mode !== 'quantity' && printingPricing?.mode !== 'square_metre';
   const [selectedPrintingSide, setSelectedPrintingSide] = useState<string>('');
   const [selectedGsm, setSelectedGsm] = useState<string>('');
   const [selectedQty, setSelectedQty] = useState<number>(quantityBreaks[0] || 100);
@@ -102,7 +103,9 @@ export const FrontendOptionPreview: React.FC<FrontendOptionPreviewProps> = ({
     if (isPrintingActive) {
       const sideQtys = (activePrintingConfig?.tiers || []).map((t) => t.quantity);
       const gsmQtys = (activeGsmConfig?.tiers || []).map((t) => t.quantity);
-      const combined = Array.from(new Set([...sideQtys, ...gsmQtys])).sort((a, b) => a - b);
+      const combined = Array.from(new Set([...sideQtys, ...gsmQtys]))
+        .filter((quantity): quantity is number => typeof quantity === 'number' && quantity > 0)
+        .sort((a, b) => a - b);
       if (combined.length > 0) return combined;
     }
     return quantityBreaks;
@@ -267,10 +270,10 @@ export const FrontendOptionPreview: React.FC<FrontendOptionPreviewProps> = ({
         foldingCharge = Math.max(0, (Number(chargeVal) || 0) * selectedQty);
       } else if (method === 'quantity_based') {
         if (tiers && tiers.length > 0) {
-          const sorted = [...tiers].sort((a, b) => a.min_quantity - b.min_quantity);
+          const sorted = [...tiers].sort((a, b) => Number(a.min_quantity) - Number(b.min_quantity));
           const matched = sorted.find(
             (t) =>
-              selectedQty >= t.min_quantity &&
+              t.min_quantity !== '' && t.charge !== '' && selectedQty >= t.min_quantity &&
               (t.max_quantity === null || t.max_quantity === '' || selectedQty <= Number(t.max_quantity))
           );
           if (matched) {
@@ -345,10 +348,10 @@ export const FrontendOptionPreview: React.FC<FrontendOptionPreviewProps> = ({
       </div>
 
       {/* ─── STICKY / FIXED IN TOP PRICE SUMMARY BAR ─────────────────────────── */}
-      <div className="p-3 bg-gradient-to-r from-slate-900 via-slate-850 to-slate-800 text-white rounded-xl flex items-center justify-between shadow-sm sticky top-0 z-20 border border-slate-700/60">
+      {showPriceEstimate ? <div className="p-3 bg-gradient-to-r from-slate-900 via-slate-850 to-slate-800 text-white rounded-xl flex items-center justify-between shadow-sm sticky top-0 z-20 border border-slate-700/60">
         <div>
           <span className="text-[10px] font-semibold text-slate-400 block uppercase tracking-wider">
-            Total Price ({selectedQty} units)
+            Estimated subtotal excl. GST ({selectedQty} units)
           </span>
           <div className="flex items-baseline gap-2">
             <span className="text-xl font-black text-blue-400 font-mono tracking-tight">
@@ -362,7 +365,7 @@ export const FrontendOptionPreview: React.FC<FrontendOptionPreviewProps> = ({
         <span className="text-[10px] font-bold text-emerald-400 bg-emerald-950/80 px-2.5 py-1 rounded-full border border-emerald-700/70">
           All Options Included
         </span>
-      </div>
+      </div> : <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600">Use the Pricing tab to preview this product’s rates.</p>}
 
       {/* Product Title */}
       <div>
@@ -601,7 +604,7 @@ export const FrontendOptionPreview: React.FC<FrontendOptionPreviewProps> = ({
       </div>
 
       {/* ─── CALCULATED PRICE SUMMARY CARD ─────────────────────────────────── */}
-      <div className="p-3.5 bg-slate-900 text-white rounded-xl space-y-2 mt-2">
+      {showPriceEstimate && <div className="p-3.5 bg-slate-900 text-white rounded-xl space-y-2 mt-2">
         <div className="flex items-center justify-between text-xs text-slate-300">
           <span>Selected Quantity:</span>
           <span className="font-mono font-semibold text-white">{selectedQty} units</span>
@@ -661,7 +664,7 @@ export const FrontendOptionPreview: React.FC<FrontendOptionPreviewProps> = ({
           </div>
           <span className="text-lg font-extrabold text-blue-400 font-mono">${pricing.estimatedTotal}</span>
         </div>
-      </div>
+      </div>}
     </div>
   );
 };

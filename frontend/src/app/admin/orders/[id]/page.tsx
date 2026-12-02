@@ -109,6 +109,10 @@ export default function AdminOrderDetailPage({ params }: PageProps) {
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [uploadFiles, setUploadFiles] = useState<File[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [revisionDispatchDays, setRevisionDispatchDays] = useState<string | null>(null);
+  const revisionDaysInput = revisionDispatchDays ?? String(order?.production_days ?? '');
+  const revisionDays = revisionDaysInput === '' ? undefined : Number(revisionDaysInput);
+  const revisionDaysValid = revisionDays === undefined || (Number.isInteger(revisionDays) && revisionDays >= 1 && revisionDays <= 60);
 
   // Actions in flight
   const [actionLoading, setActionLoading] = useState(false);
@@ -315,16 +319,17 @@ export default function AdminOrderDetailPage({ params }: PageProps) {
   };
 
   const handleUploadRevision = async () => {
-    if (!order || uploadFiles.length === 0) return;
+    if (!order || uploadFiles.length === 0 || !revisionDaysValid) return;
     setUploading(true);
     setError(null);
     try {
       const nextVersion = (order.current_proof_version || 1) + 1;
-      const res = await manualOrderService.uploadProof(order.id, uploadFiles, nextVersion);
+      const res = await manualOrderService.uploadProof(order.id, uploadFiles, nextVersion, undefined, undefined, revisionDays);
       if (res.success) {
         setActionSuccess(`Proof V${nextVersion} uploaded successfully.`);
         setShowUploadModal(false);
         setUploadFiles([]);
+        setRevisionDispatchDays(null);
         fetchOrder();
       }
     } catch (err: any) {
@@ -1238,6 +1243,23 @@ export default function AdminOrderDetailPage({ params }: PageProps) {
               Upload revised artwork files for Proof V{(order.current_proof_version || 1) + 1}. This creates an append-only revision and resets customer approval.
             </p>
 
+            <label className="block space-y-1.5">
+              <span className="block text-xs font-medium text-slate-300">Estimated dispatch (business days)</span>
+              <input
+                type="number"
+                min={1}
+                max={60}
+                step={1}
+                value={revisionDaysInput}
+                onChange={(event) => setRevisionDispatchDays(event.target.value)}
+                aria-invalid={!revisionDaysValid}
+                className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white"
+              />
+              <span className={`block text-xs ${revisionDaysValid ? 'text-slate-400' : 'text-rose-400'}`}>
+                {revisionDaysValid ? 'Shown on the customer proof. Leave blank to keep the current estimate.' : 'Enter a whole number from 1 to 60.'}
+              </span>
+            </label>
+
             <div className="border-2 border-dashed border-slate-700 hover:border-pink-500 p-6 rounded-xl text-center cursor-pointer">
               <input
                 type="file"
@@ -1269,6 +1291,7 @@ export default function AdminOrderDetailPage({ params }: PageProps) {
                 onClick={() => {
                   setShowUploadModal(false);
                   setUploadFiles([]);
+                  setRevisionDispatchDays(null);
                 }}
                 className="px-3.5 py-1.5 rounded-lg border border-slate-700 text-slate-400 hover:text-white text-xs"
               >
@@ -1277,7 +1300,7 @@ export default function AdminOrderDetailPage({ params }: PageProps) {
               <button
                 type="button"
                 onClick={handleUploadRevision}
-                disabled={uploading || uploadFiles.length === 0}
+                disabled={uploading || uploadFiles.length === 0 || !revisionDaysValid}
                 className="px-4 py-1.5 rounded-lg bg-pink-600 hover:bg-pink-500 text-white text-xs font-medium disabled:opacity-50"
               >
                 {uploading ? 'Uploading...' : 'Save & Create Revision'}

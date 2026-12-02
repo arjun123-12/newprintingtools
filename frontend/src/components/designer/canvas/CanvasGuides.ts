@@ -331,6 +331,21 @@ export class CanvasGuides {
       ctx.scale(zoom, zoom);
     }
 
+    // Hide the editor's square corners outside the circular bleed. Offscreen exports keep the artwork data.
+    if (shape === 'circle' && ctx === this.canvas.contextContainer) {
+      const centerX = artworkWidth / 2;
+      const centerY = artworkHeight / 2;
+      const radius = Math.min(artworkWidth, artworkHeight) / 2;
+      ctx.save();
+      ctx.fillStyle = '#f0f2f5';
+      ctx.beginPath();
+      ctx.rect(0, 0, artworkWidth, artworkHeight);
+      ctx.moveTo(centerX + radius, centerY);
+      ctx.arc(centerX, centerY, radius, 0, Math.PI * 2);
+      ctx.fill('evenodd');
+      ctx.restore();
+    }
+
     // 1. RED = outer bleed boundary.
     if (this.settings.showBleed !== false) {
       ctx.save();

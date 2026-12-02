@@ -37,8 +37,10 @@ class PricingCalculatorService
         $isPrintingConfigApplied = false;
         $printingConfigDetails = null;
 
-        // Check if product has active printing configuration pricing enabled
-        if ($product && !empty($product->printing_pricing['enabled']) && (!empty($product->printing_pricing['options']) || !empty($product->printing_pricing['gsm_options']))) {
+        $pricingMode = $product?->printing_pricing['mode'] ?? null;
+
+        // Legacy products keep their existing precedence until a mode is selected.
+        if (($pricingMode === null || $pricingMode === 'paper') && $product && !empty($product->printing_pricing['enabled']) && (!empty($product->printing_pricing['options']) || !empty($product->printing_pricing['gsm_options']))) {
             $printingSides = $product->printing_pricing['options'] ?? [];
             $gsmOptions = $product->printing_pricing['gsm_options'] ?? [];
 
@@ -293,7 +295,7 @@ class PricingCalculatorService
         if (!$isPrintingConfigApplied) {
             if ($product) {
                 // Check pricing matrices for quantity breaks
-                if ($product->pricingMatrices && $product->pricingMatrices->isNotEmpty()) {
+                if (($pricingMode === null || $pricingMode === 'quantity') && $product->pricingMatrices && $product->pricingMatrices->isNotEmpty()) {
                     // Find matching or highest qualifying tier
                     $tier = $product->pricingMatrices
                         ->where('quantity', '<=', $quantity)
@@ -310,7 +312,10 @@ class PricingCalculatorService
                     }
                 } else {
                     $sqmPricing = $product->sqm_pricing ?? ($product->printing_pricing['sqm_pricing'] ?? null);
-                    if (!empty($sqmPricing['enabled']) && !empty($sqmPricing['price_per_sqm'])) {
+                    if ($pricingMode === 'square_metre' && (float) ($sqmPricing['price_per_sqm'] ?? 0) <= 0) {
+                        throw new InvalidArgumentException('A positive square metre rate is required for this product.');
+                    }
+                    if ($pricingMode === 'square_metre' || ($pricingMode === null && !empty($sqmPricing['enabled']) && !empty($sqmPricing['price_per_sqm']))) {
                         $width = (float) ($selectedOptions['width_mm'] ?? $selectedOptions['width'] ?? $product->width_mm ?? 0);
                         $height = (float) ($selectedOptions['height_mm'] ?? $selectedOptions['height'] ?? $product->height_mm ?? 0);
                         if ($width > 0 && $height > 0) {
@@ -321,6 +326,8 @@ class PricingCalculatorService
                             $sqmSetup = (float) ($sqmPricing['setup_fee'] ?? 0);
                             $baseUnitPriceExGst = ($billableArea * $rate);
                             $setupFee += $sqmSetup;
+                        } elseif ($pricingMode === 'square_metre') {
+                            throw new InvalidArgumentException('Enter a positive width and height for square metre pricing.');
                         } else {
                             $baseUnitPriceExGst = $product->sale_price !== null && (float) $product->sale_price > 0
                                 ? (float) $product->sale_price
@@ -328,7 +335,7 @@ class PricingCalculatorService
                         }
                     } else {
                         $weightPricing = $product->weight_pricing ?? ($product->printing_pricing['weight_pricing'] ?? null);
-                        if (!empty($weightPricing['enabled']) && !empty($weightPricing['price_per_kg'])) {
+                        if ($pricingMode === null && !empty($weightPricing['enabled']) && !empty($weightPricing['price_per_kg'])) {
                             $unitW = (float) ($selectedOptions['weight_kg'] ?? $weightPricing['unit_weight_kg'] ?? ($product->shipping->weight ?? 0.5));
                             $minW = (float) ($weightPricing['min_billable_weight_kg'] ?? 0);
                             $billableW = max($unitW, $minW);
@@ -336,7 +343,7 @@ class PricingCalculatorService
                             if (!empty($weightPricing['tiers']) && is_array($weightPricing['tiers'])) {
                                 foreach ($weightPricing['tiers'] as $wt) {
                                     $minTierW = (float) ($wt['min_weight_kg'] ?? 0);
-                                    $maxTierW = isset($wt['max_weight_kg']) && $wt['max_weight_kg'] !== null ? (float) $wt['max_weight_kg'] : null;
+                                    $maxTierW = isset($wt['max_weight_kg']) && $wt['max_weight_kg'] !== '' ? (float) $wt['max_weight_kg'] : null;
                                     if ($billableW >= $minTierW && ($maxTierW === null || $billableW <= $maxTierW)) {
                                         if (!empty($wt['price_per_kg'])) {
                                             $rate = (float) $wt['price_per_kg'];

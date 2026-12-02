@@ -33,6 +33,7 @@ interface ProductItem {
     slug?: string;
   };
   images?: { id: string; url: string; is_primary?: boolean }[];
+  featured_image_url?: string;
 }
 
 interface CategoryDetailPageProps {
@@ -189,7 +190,7 @@ export default function CategoryDetailPage({ params }: CategoryDetailPageProps) 
           <ul className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 lg:grid-cols-4 lg:gap-x-6">
             {products.map((product) => {
               const primaryImage =
-                product.images?.find((image) => image.is_primary)?.url || product.images?.[0]?.url;
+                product.images?.find((image) => image.is_primary)?.url || product.images?.[0]?.url || product.featured_image_url;
 
               return (
                 <li key={product.id} className="min-w-0">

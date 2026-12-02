@@ -163,8 +163,13 @@ class ProductResource extends JsonResource
             return round((float) $this->base_price, 2);
         }
 
+        $mode = $this->printing_pricing['mode'] ?? null;
+        if ($mode === 'square_metre') {
+            return round((float) ($this->printing_pricing['sqm_pricing']['price_per_sqm'] ?? 0), 2);
+        }
+
         // 3. Inspect printing_pricing options / GSM tiers
-        if (!empty($this->printing_pricing) && is_array($this->printing_pricing)) {
+        if (($mode === null || $mode === 'paper') && !empty($this->printing_pricing) && is_array($this->printing_pricing)) {
             // Check GSM options
             $gsmOptions = $this->printing_pricing['gsm_options'] ?? [];
             if (!empty($gsmOptions) && is_array($gsmOptions)) {
@@ -213,7 +218,7 @@ class ProductResource extends JsonResource
         }
 
         // 4. Inspect pricingMatrices (quantity tiers)
-        if ($this->relationLoaded('pricingMatrices') && $this->pricingMatrices->isNotEmpty()) {
+        if (($mode === null || $mode === 'quantity') && $this->relationLoaded('pricingMatrices') && $this->pricingMatrices->isNotEmpty()) {
             $minTierPrice = (float) $this->pricingMatrices->min('unit_price_ex_gst');
             if ($minTierPrice > 0) {
                 return round($minTierPrice, 2);

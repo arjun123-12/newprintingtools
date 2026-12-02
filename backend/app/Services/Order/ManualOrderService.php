@@ -448,9 +448,9 @@ class ManualOrderService
      * Upload proof files and attach them as a version to the order and order item.
      * Supports multiple files (e.g. Front and Back files, JPG/SVG/PNG/PDF).
      */
-    public function uploadProofFiles(Order $order, User $staffUser, array $uploadedFiles, ?int $versionNumber = null, ?string $orderItemId = null, array $labels = []): ArtworkVersion
+    public function uploadProofFiles(Order $order, User $staffUser, array $uploadedFiles, ?int $versionNumber = null, ?string $orderItemId = null, array $labels = [], ?int $productionDays = null): ArtworkVersion
     {
-        return DB::transaction(function () use ($order, $staffUser, $uploadedFiles, $versionNumber, $orderItemId, $labels) {
+        return DB::transaction(function () use ($order, $staffUser, $uploadedFiles, $versionNumber, $orderItemId, $labels, $productionDays) {
             $orderItem = $orderItemId
                 ? $order->items()->where('id', $orderItemId)->first()
                 : null;
@@ -580,6 +580,7 @@ class ManualOrderService
 
             $order->update([
                 'current_proof_version' => $targetVersion,
+                ...($productionDays !== null ? ['production_days' => $productionDays] : []),
                 // If revision uploaded after changes requested, reset status to artwork_review
                 'status' => $order->status === OrderStatus::DRAFT ? OrderStatus::DRAFT : OrderStatus::ARTWORK_REVIEW,
             ]);

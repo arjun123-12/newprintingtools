@@ -206,6 +206,7 @@ class AdminDemoDataSeeder extends Seeder
                 'category_id' => $catStickers->id,
                 'name' => 'Waterproof Custom Vinyl Stickers',
                 'sku' => 'STK-VINYL-100',
+                'artwork_module' => ['enabled' => true, 'type' => 'sticker', 'shape' => 'circle', 'cut_line_color' => '#ef4444'],
                 'product_type' => ProductType::STANDARD_PRINT,
                 'short_description' => 'Heavy-duty weather-resistant circular vinyl stickers with permanent adhesive.',
                 'description' => '100×100 mm die-cut sticker format rated for indoor and outdoor use. Waterproof, UV-resistant, and scratch-proof.',

@@ -297,7 +297,7 @@ export const manualOrderService = {
   /**
    * Upload proof files for an order
    */
-  async uploadProof(id: string, files: File[], version?: number, orderItemId?: string, labels?: string[]) {
+  async uploadProof(id: string, files: File[], version?: number, orderItemId?: string, labels?: string[], productionDays?: number) {
     const formData = new FormData();
     files.forEach((file) => formData.append('files[]', file));
     if (labels && labels.length > 0) {
@@ -308,6 +308,9 @@ export const manualOrderService = {
     }
     if (orderItemId) {
       formData.append('order_item_id', orderItemId);
+    }
+    if (productionDays !== undefined) {
+      formData.append('production_days', String(productionDays));
     }
     const response = await apiClient.post(`/admin/manual-orders/${id}/proofs`, formData);
     return response.data;

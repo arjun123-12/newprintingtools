@@ -84,6 +84,7 @@ export interface CustomerReviewData {
     currency: string;
   };
   proof: {
+    templates?: Array<{ id: string; name: string; created_at: string }>;
     current_version: number;
     version_label: string;
     document_settings?: {

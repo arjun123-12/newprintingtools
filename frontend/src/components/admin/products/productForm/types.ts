@@ -8,9 +8,9 @@ export interface CategoryOption {
 
 export interface PricingTierItem {
   id: string;
-  minQuantity: number;
+  minQuantity: number | '';
   maxQuantity: number | '';
-  price: number;
+  price: number | '';
 }
 
 export interface AttributeValueItem {
@@ -40,9 +40,9 @@ export type FoldingPricingMethod = 'per_order' | 'per_copy' | 'quantity_based';
 
 export interface FoldingPricingTier {
   id?: string;
-  min_quantity: number;
+  min_quantity: number | '';
   max_quantity: number | '' | null;
-  charge: number;
+  charge: number | '';
 }
 
 export interface FoldingOptionConfig {
@@ -53,7 +53,7 @@ export interface FoldingOptionConfig {
   is_active?: boolean;
   is_default?: boolean;
   pricing_method: FoldingPricingMethod;
-  charge?: number;
+  charge?: number | '';
   tiers?: FoldingPricingTier[];
 }
 
@@ -67,8 +67,8 @@ export interface FoldingPricingConfig {
 
 export interface PrintingPricingTier {
   id?: string;
-  quantity: number;
-  total_price: number;
+  quantity: number | '';
+  total_price: number | '';
   per_card_price?: number;
   label?: string;
 }
@@ -99,9 +99,9 @@ export interface PrintingSideConfig {
 
 export interface WeightPricingTier {
   id: string;
-  min_weight_kg: number;
-  max_weight_kg: number | null;
-  price_per_kg: number;
+  min_weight_kg: number | '';
+  max_weight_kg: number | null | '';
+  price_per_kg: number | '';
 }
 
 export interface WeightPricingConfig {
@@ -112,14 +112,25 @@ export interface WeightPricingConfig {
   tiers?: WeightPricingTier[];
 }
 
+export interface AreaSizeConfiguration {
+  id: string;
+  name: string;
+  width_mm: number | '';
+  height_mm: number | '';
+}
+
 export interface SqmPricingConfig {
   enabled: boolean;
   price_per_sqm: number | '';
   min_area_sqm: number | '';
   setup_fee?: number | '';
+  sizes?: AreaSizeConfiguration[];
 }
 
+export type ProductPricingMode = 'paper' | 'quantity' | 'square_metre';
+
 export interface PrintingPricingConfig {
+  mode?: ProductPricingMode;
   enabled: boolean;
   options: PrintingSideConfig[];
   gsm_options?: GsmOptionConfig[];
@@ -204,7 +215,7 @@ export interface ProductFormData {
   variants: VariantItem[];
 
   // 6. Pricing
-  base_price: number;
+  base_price: number | '';
   sale_price: number | '';
   cost_price: number | '';
   sqm_pricing?: SqmPricingConfig | null;

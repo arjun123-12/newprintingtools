@@ -13,6 +13,7 @@ import {
   Search,
 } from 'lucide-react';
 import { apiClient } from '@/services/api/client';
+import { API_ENDPOINTS } from '@/services/api/endpoints';
 
 interface ProductDetail {
   id: string;
@@ -26,6 +27,9 @@ interface ProductDetail {
   display_price?: number | string;
   price?: number | string;
   images?: { id: string; url: string; is_primary?: boolean }[];
+  artwork_module?: { type?: string };
+  min_quantity?: number;
+  printing_pricing?: { mode?: string };
 }
 
 interface AdminTemplate {
@@ -81,6 +85,23 @@ export default function ProductDetailPage({ params }: ProductDetailPageProps) {
     gcTime: 30 * 60 * 1000,
     retry: 1,
   });
+  const labelQuantity = product?.artwork_module?.type === 'label' && product.printing_pricing?.mode === 'quantity'
+    ? product.min_quantity
+    : undefined;
+  const { data: labelQuote } = useQuery({
+    queryKey: ['product-label-starting-quote', product?.id, labelQuantity],
+    enabled: Boolean(product?.id && labelQuantity),
+    queryFn: async () => {
+      const response = await apiClient.post<{ data: { total_inc_gst: number } }>(API_ENDPOINTS.PRICING_CALCULATE, {
+        product_id: product?.id,
+        quantity: labelQuantity,
+        selected_options: {},
+      });
+      return response.data.data;
+    },
+    staleTime: 60_000,
+    retry: 1,
+  });
   const error = queryError
     ? ((queryError as any).response?.data?.message || (queryError as Error).message || 'Failed to load product details.')
     : null;
@@ -124,6 +145,12 @@ export default function ProductDetailPage({ params }: ProductDetailPageProps) {
             <span className="rounded-full border border-violet-300 bg-violet-50 px-3 py-1 font-medium text-violet-700">Templates</span>
           </div>
           <h1 className="text-center text-2xl font-semibold tracking-tight text-violet-700 sm:text-3xl">What will you design today?</h1>
+          {labelQuote && labelQuantity && (
+            <p className="mt-2 text-sm text-slate-700">
+              <strong>${labelQuote.total_inc_gst.toFixed(2)}</strong> AUD for {labelQuantity.toLocaleString('en-AU')} labels, including GST.
+              <span className="ml-1 text-slate-500">Delivery calculated separately.</span>
+            </p>
+          )}
           <div className="relative mt-5 w-full max-w-[600px]">
             <Search className="absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
             <input value={search} onChange={e => setSearch(e.target.value)} placeholder={`Search ${product.name} templates`} aria-label="Search templates" className="h-11 w-full rounded-xl border border-violet-200 bg-white px-11 text-sm shadow-[0_4px_16px_rgba(112,63,245,0.10)] outline-none focus:border-violet-400 focus:ring-2 focus:ring-violet-100" />
@@ -139,7 +166,7 @@ export default function ProductDetailPage({ params }: ProductDetailPageProps) {
       <section className="mx-auto max-w-[1500px] px-4 py-6 sm:px-6 lg:px-8">
         {templatesError && <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">Templates could not be loaded right now. Please refresh and try again.</div>}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-          <Link href={`/design/${product.id}`} aria-label={`Create a blank ${product.name}`} className="group flex aspect-[1.75] flex-col items-center justify-center rounded-xl border border-slate-300 bg-[#f2f3f5] text-slate-600 transition hover:border-violet-300 hover:bg-violet-50 hover:shadow-md">
+          <Link href={`/design/${product.id}`} aria-label={`Create a blank ${product.name}`} className={`group flex ${['sticker', 'label'].includes(product.artwork_module?.type ?? '') ? 'aspect-square' : 'aspect-[1.75]'} flex-col items-center justify-center rounded-xl border border-slate-300 bg-[#f2f3f5] text-slate-600 transition hover:border-violet-300 hover:bg-violet-50 hover:shadow-md`}>
             <span className="text-2xl font-light">+</span><span className="mt-1 px-3 text-center text-[11px] font-medium text-slate-700">Create a blank {product.name}</span>
           </Link>
           {templatesLoading ? Array.from({ length: 10 }, (_, index) => <div key={`skeleton-${index}`} className="aspect-[1.75] animate-pulse rounded-xl border border-slate-200 bg-white" aria-label="Loading template" />) : filteredTemplates.map(template => {
@@ -147,8 +174,8 @@ export default function ProductDetailPage({ params }: ProductDetailPageProps) {
             const dims = cfg.width && cfg.height ? `${cfg.width} × ${cfg.height} ${cfg.unit || 'mm'}` : null;
             return <Link key={template.id} data-template-editor onClick={() => {
               queryClient.setQueryData(['template-opening-preview', template.id], template.thumbnail_url ?? null);
-            }} href={`/design/${product.id}?templateId=${encodeURIComponent(template.id)}`} aria-label={`Open ${template.name}`} className="group relative block aspect-[1.75] overflow-hidden rounded-xl border border-slate-200 bg-white transition hover:-translate-y-0.5 hover:border-violet-300 hover:shadow-lg">
-              {template.thumbnail_url ? <img src={template.thumbnail_url} alt={template.name} className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]" loading="lazy" decoding="async" /> : <div className="flex h-full flex-col items-center justify-center gap-2 bg-white text-slate-400"><LayoutTemplate className="h-8 w-8" /><span className="px-3 text-center text-xs font-medium">{template.name}</span></div>}
+            }} href={`/design/${product.id}?templateId=${encodeURIComponent(template.id)}`} aria-label={`Open ${template.name}`} className={`group relative block ${cfg.width && cfg.width === cfg.height ? 'aspect-square' : 'aspect-[1.75]'} overflow-hidden rounded-xl border border-slate-200 bg-white transition hover:-translate-y-0.5 hover:border-violet-300 hover:shadow-lg`}>
+              {template.thumbnail_url ? <img src={template.thumbnail_url} alt={template.name} className="h-full w-full object-contain transition duration-300 group-hover:scale-[1.03]" loading="lazy" decoding="async" /> : <div className="flex h-full flex-col items-center justify-center gap-2 bg-white text-slate-400"><LayoutTemplate className="h-8 w-8" /><span className="px-3 text-center text-xs font-medium">{template.name}</span></div>}
               <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 via-black/25 to-transparent px-3 pb-2 pt-8 opacity-0 transition group-hover:opacity-100"><p className="truncate text-xs font-semibold text-white">{template.name}</p></div>
               {dims && <span className="absolute right-2 top-2 rounded-md bg-white/90 px-2 py-1 text-[10px] font-semibold text-slate-700 shadow-sm">{dims}</span>}
             </Link>;

@@ -1397,7 +1397,15 @@ export default function OrderReviewPage({ params }: PageProps) {
         {/* Production Note */}
         <div className="p-3.5 bg-sky-50/80 rounded-2xl border border-sky-100 flex items-start gap-2.5 text-xs text-sky-800">
           <Info className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
-          <span>Production begins after approval and verified payment.</span>
+          <div className="space-y-1">
+            {typeof orderData.production_days === 'number' && orderData.production_days > 0 && (
+              <p className="font-semibold">
+                {orderData.delivery_summary?.method?.toLowerCase().includes('pickup') ? 'Estimated ready for pickup' : 'Estimated dispatch'}
+                {' · '}{orderData.production_days} business {orderData.production_days === 1 ? 'day' : 'days'}
+              </p>
+            )}
+            <p>Production begins after approval and verified payment.</p>
+          </div>
         </div>
       </div>
     );
@@ -1421,13 +1429,33 @@ export default function OrderReviewPage({ params }: PageProps) {
 
   // Render: Version History Card
   const renderVersionHistoryCard = () => {
-    if (!orderData?.proof.versions?.length) return null;
+    if (!orderData) return null;
+    const versions = orderData.proof.versions ?? [];
+    const templates = orderData.proof.templates ?? [];
+    if (!versions.length && !templates.length) return null;
+    const templateDate = new Intl.DateTimeFormat('en-AU', {
+      dateStyle: 'medium',
+      timeZone: orderData.order_cutoff_timezone || 'Australia/Adelaide',
+    });
     return (
       <div className="bg-white rounded-3xl border border-slate-200/90 p-6 shadow-sm space-y-4">
         <h2 className="text-sm font-bold text-slate-900">Version history</h2>
 
+        {templates.length > 0 && (
+          <dl className="space-y-2 rounded-2xl border border-slate-100 bg-slate-50 p-3 text-xs">
+            {templates.map((template) => (
+              <div key={template.id}>
+                <dt className="font-semibold text-slate-800">{template.name}</dt>
+                <dd className="mt-0.5 text-slate-600">
+                  Template created <time dateTime={template.created_at}>{templateDate.format(new Date(template.created_at))}</time>
+                </dd>
+              </div>
+            ))}
+          </dl>
+        )}
+
         <div className="space-y-3">
-          {orderData.proof.versions.map((ver) => (
+          {versions.map((ver) => (
             <div
               key={ver.version_number}
               className="flex items-center gap-3 p-3 rounded-2xl bg-slate-50 border border-slate-100"

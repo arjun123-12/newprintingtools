@@ -6,6 +6,7 @@ use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Models\Artwork;
 use App\Models\ArtworkVersion;
+use App\Models\DesignTemplate;
 use App\Models\Order;
 use App\Models\OrderActivity;
 use App\Models\OrderItem;
@@ -174,6 +175,7 @@ class ManualOrderAndProofingWorkflowTest extends TestCase
         $uploadResp = $this->postJson("/api/v1/admin/manual-orders/{$order->id}/proofs", [
             'files' => [$frontFile, $backFile],
             'version' => 1,
+            'production_days' => 5,
         ]);
 
         $uploadResp->assertStatus(200)
@@ -197,6 +199,7 @@ class ManualOrderAndProofingWorkflowTest extends TestCase
 
         $order->refresh();
         $this->assertEquals(2, $order->current_proof_version);
+        $this->assertSame(5, $order->production_days, 'A revision without an estimate keeps the previous number of days.');
     }
 
     public function test_staff_can_send_for_approval_and_generate_secure_link(): void
@@ -261,7 +264,22 @@ class ManualOrderAndProofingWorkflowTest extends TestCase
             'billing_address' => ['email' => $this->customerUser->email],
             'admin_notes' => 'STRICTLY INTERNAL: VIP customer discount code applied internally.',
             'customer_notes' => 'Customer-facing: Please check phone number font size.',
+            'production_days' => 5,
             'current_proof_version' => 1,
+        ]);
+
+        $template = DesignTemplate::create([
+            'product_id' => $this->product->id,
+            'name' => 'Studio Coffee template',
+            'canvas_json' => ['objects' => []],
+        ]);
+        $template->forceFill(['created_at' => '2026-12-01 10:30:00'])->save();
+        Artwork::create([
+            'order_id' => $order->id,
+            'user_id' => $this->customerUser->id,
+            'design_template_id' => $template->id,
+            'name' => 'Studio Coffee proof',
+            'source_type' => 'upload',
         ]);
 
         $link = OrderReviewLink::create([
@@ -277,6 +295,11 @@ class ManualOrderAndProofingWorkflowTest extends TestCase
             ->assertJsonPath('success', true)
             ->assertJsonPath('data.order_number', 'MO-001684')
             ->assertJsonPath('data.customer_notes', 'Customer-facing: Please check phone number font size.')
+            ->assertJsonPath('data.production_days', 5)
+            ->assertJsonPath('data.estimated_dispatch_at', null)
+            ->assertJsonCount(1, 'data.proof.templates')
+            ->assertJsonPath('data.proof.templates.0.name', $template->name)
+            ->assertJsonPath('data.proof.templates.0.created_at', $template->created_at->toIso8601String())
             ->assertJsonMissing(['admin_notes' => 'STRICTLY INTERNAL: VIP customer discount code applied internally.'])
             ->assertJsonMissing(['internal_notes' => 'STRICTLY INTERNAL: VIP customer discount code applied internally.']);
 
