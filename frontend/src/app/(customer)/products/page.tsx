@@ -1,18 +1,9 @@
 'use client';
 
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
-import {
-  Layers,
-  Palette,
-  ArrowRight,
-  Sparkles,
-  ShieldCheck,
-  Truck,
-  CheckCircle2,
-  Loader2,
-} from 'lucide-react';
+import { Layers, Loader2, Search } from 'lucide-react';
 import { apiClient } from '@/services/api/client';
 
 interface ProductItem {
@@ -24,17 +15,14 @@ interface ProductItem {
     id: string;
     name: string;
   };
-  description?: string;
-  starting_price?: number | string;
-  base_price?: number | string;
-  sale_price?: number | string;
-  display_price?: number | string;
-  price?: number | string;
-  is_custom_design_enabled?: boolean;
   images?: { id: string; url: string; is_primary?: boolean }[];
+  featured_image_url?: string;
 }
 
 export default function ProductsPage() {
+  const [search, setSearch] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState<string>('all');
+
   const {
     data: products = [],
     isLoading: loading,
@@ -53,130 +41,175 @@ export default function ProductsPage() {
     retry: 1,
   });
 
+  const categories = useMemo(() => {
+    const names = new Set<string>();
+    for (const product of products) {
+      const name = (product.category?.name || product.category_name || '').trim();
+      if (name) names.add(name);
+    }
+    return Array.from(names);
+  }, [products]);
+
+  const filteredProducts = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return products.filter((product) => {
+      const categoryName = (product.category?.name || product.category_name || 'Print Products').trim();
+      const matchesCategory =
+        selectedCategory === 'all' ||
+        categoryName.toLowerCase() === selectedCategory.toLowerCase();
+      const matchesQuery =
+        !query ||
+        product.name.toLowerCase().includes(query) ||
+        categoryName.toLowerCase().includes(query);
+      return matchesCategory && matchesQuery;
+    });
+  }, [products, search, selectedCategory]);
+
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-12">
-      {/* Header Banner */}
-      <div className="text-center space-y-4 max-w-3xl mx-auto">
-        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-sky-50 text-sky-700 border border-sky-200">
-          <Sparkles className="w-3.5 h-3.5 text-sky-600" />
-          Commercial Print Studio
-        </span>
+    <main className="min-h-[calc(100vh-72px)] bg-white text-slate-900">
+      {/* Canva-style Header */}
+      <header className="bg-gradient-to-br from-[#d9f7f7] via-white to-[#eadcff] px-4 pb-8 pt-7 sm:px-6 lg:px-8">
+        <div className="mx-auto flex max-w-5xl flex-col items-center text-center">
+          <h1 className="text-2xl font-semibold tracking-tight text-violet-700 sm:text-3xl">
+            What will you print today?
+          </h1>
+          <p className="mt-2 max-w-xl text-sm text-slate-600">
+            Pick a print product to browse ready-made templates or design from scratch.
+          </p>
 
-        <h1 className="text-3xl sm:text-5xl font-black tracking-tight text-slate-900">
-          All Commercial Print Products
-        </h1>
+          <div className="relative mt-5 w-full max-w-[560px]">
+            <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search business cards, stickers, flyers..."
+              aria-label="Search print products"
+              className="h-11 w-full rounded-xl border border-violet-200 bg-white pl-11 pr-4 text-sm shadow-[0_4px_16px_rgba(112,63,245,0.10)] outline-none focus:border-violet-400 focus:ring-2 focus:ring-violet-100"
+            />
+          </div>
 
-        <p className="text-sm sm:text-base text-slate-600">
-          Choose a product to customize with our ready-to-print Admin templates or create your own custom design in the online studio.
-        </p>
-      </div>
+          {categories.length > 0 && (
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedCategory('all')}
+                className={`rounded-full border px-3.5 py-1 text-xs font-medium transition ${
+                  selectedCategory === 'all'
+                    ? 'border-violet-300 bg-violet-100 text-violet-800'
+                    : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900'
+                }`}
+              >
+                All products
+              </button>
+              {categories.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setSelectedCategory(cat)}
+                  className={`rounded-full border px-3.5 py-1 text-xs font-medium transition ${
+                    selectedCategory === cat
+                      ? 'border-violet-300 bg-violet-100 text-violet-800'
+                      : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900'
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </header>
 
       {/* Product Grid */}
-      {loading ? (
-        <div className="py-20 flex flex-col items-center justify-center gap-3 text-slate-400">
-          <Loader2 className="w-8 h-8 animate-spin text-sky-600" />
-          <p className="text-sm font-semibold">Loading print products...</p>
-        </div>
-      ) : isError ? (
-        <div className="rounded-2xl border border-rose-200 bg-rose-50 p-6 text-center text-rose-700 space-y-3">
-          <p className="font-semibold text-sm">Could not load products. Please check connection and try again.</p>
-          <button
-            onClick={() => void refetch()}
-            className="px-4 py-2 bg-rose-600 text-white font-bold text-xs rounded-xl shadow-sm hover:bg-rose-700 transition"
-          >
-            Retry
-          </button>
-        </div>
-      ) : products.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-slate-300 p-12 text-center text-slate-500">
-          No products found.
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
-          {products.map((product) => {
-            const primaryImg = product.images?.find((img) => img.is_primary)?.url || product.images?.[0]?.url;
-            const categoryName = product.category?.name || product.category_name || 'Stationery';
-
-            return (
-              <div
-                key={product.id}
-                className="group bg-white rounded-2xl border border-slate-200/90 shadow-xs hover:shadow-lg hover:border-sky-300 transition-all duration-200 flex flex-col overflow-hidden"
+      <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+        {loading ? (
+          <div className="flex flex-col items-center justify-center gap-3 py-20 text-slate-400">
+            <Loader2 className="h-8 w-8 animate-spin text-violet-600" />
+            <p className="text-sm font-medium text-slate-500">Loading print products...</p>
+          </div>
+        ) : isError ? (
+          <div className="space-y-3 rounded-2xl border border-rose-200 bg-rose-50 p-6 text-center text-rose-700">
+            <p className="text-sm font-semibold">Could not load products. Please check connection and try again.</p>
+            <button
+              type="button"
+              onClick={() => void refetch()}
+              className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-rose-700"
+            >
+              Retry
+            </button>
+          </div>
+        ) : filteredProducts.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-slate-300 py-14 text-center text-slate-500">
+            <p className="text-sm font-medium">No matching products found.</p>
+            {(search || selectedCategory !== 'all') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  setSelectedCategory('all');
+                }}
+                className="mt-3 text-xs font-semibold text-violet-700 hover:underline"
               >
-                {/* Product Thumbnail / Mockup */}
-                <div className="relative aspect-[4/3] bg-gradient-to-tr from-slate-100 to-slate-50 flex items-center justify-center p-4 overflow-hidden border-b border-slate-100">
-                  {primaryImg ? (
-                    /* eslint-disable-next-line @next/next/no-img-element */
-                    <img
-                      src={primaryImg}
-                      alt={product.name}
-                      className="max-h-full max-w-full object-contain drop-shadow-sm group-hover:scale-105 transition-transform duration-300"
-                      loading="lazy"
-                      decoding="async"
-                    />
-                  ) : (
-                    <div className="flex flex-col items-center gap-1.5 text-slate-400">
-                      <div className="w-12 h-12 rounded-xl bg-sky-100/50 text-sky-600 flex items-center justify-center">
-                        <Layers className="w-6 h-6" />
+                Clear filters
+              </button>
+            )}
+          </div>
+        ) : (
+          <section aria-labelledby="all-products-heading" className="space-y-5">
+            <div className="flex items-center justify-between">
+              <h2 id="all-products-heading" className="text-xl font-semibold tracking-tight text-slate-900">
+                {selectedCategory === 'all' ? 'Browse products' : selectedCategory}
+              </h2>
+              <span className="text-xs font-medium text-slate-500">
+                {filteredProducts.length} {filteredProducts.length === 1 ? 'product' : 'products'}
+              </span>
+            </div>
+
+            <ul className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 lg:grid-cols-4 lg:gap-x-6">
+              {filteredProducts.map((product) => {
+                const primaryImage =
+                  product.images?.find((img) => img.is_primary)?.url ||
+                  product.images?.[0]?.url ||
+                  product.featured_image_url;
+                const categoryName = product.category?.name || product.category_name || 'Print Products';
+
+                return (
+                  <li key={product.id} className="min-w-0">
+                    <Link
+                      href={`/products/${encodeURIComponent(product.slug)}`}
+                      aria-label={`Browse templates for ${product.name}`}
+                      className="group block rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-violet-600"
+                    >
+                      <div className="relative flex aspect-[4/3] items-center justify-center overflow-hidden rounded-xl border border-slate-200/80 bg-[#f1f2f4] p-4 transition duration-200 group-hover:-translate-y-0.5 group-hover:border-violet-300 group-hover:shadow-lg sm:p-5">
+                        {primaryImage ? (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            src={primaryImage}
+                            alt=""
+                            className="h-full w-full object-contain transition-transform duration-300 motion-safe:group-hover:scale-105"
+                            loading="lazy"
+                            decoding="async"
+                          />
+                        ) : (
+                          <Layers aria-hidden="true" className="h-9 w-9 text-slate-400" />
+                        )}
+                        <span className="absolute inset-x-3 bottom-3 rounded-lg bg-violet-600 py-1.5 text-center text-xs font-semibold text-white opacity-0 shadow-sm transition group-hover:opacity-100 group-focus-visible:opacity-100">
+                          Browse templates
+                        </span>
                       </div>
-                      <span className="text-[11px] font-semibold text-slate-500 text-center px-2 line-clamp-1">{product.name}</span>
-                    </div>
-                  )}
-
-                  <span className="absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-white/95 backdrop-blur-xs text-[10px] font-bold text-slate-700 border border-slate-200/80 shadow-2xs">
-                    {categoryName}
-                  </span>
-                </div>
-
-                {/* Content */}
-                <div className="p-4 flex-1 flex flex-col justify-between space-y-3.5">
-                  <div className="space-y-1">
-                    <h3 className="text-base font-bold text-slate-900 group-hover:text-sky-600 transition-colors line-clamp-1">
-                      {product.name}
-                    </h3>
-                    <p className="text-xs text-slate-500 line-clamp-2 leading-relaxed">
-                      {product.description || 'Full-color high-resolution offset and digital commercial printing with fast dispatch.'}
-                    </p>
-                  </div>
-
-                  <div className="space-y-2.5 pt-3 border-t border-slate-100">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] text-slate-400">Starting from</span>
-                      {(() => {
-                        const rawPrice = product.starting_price ?? product.sale_price ?? product.base_price ?? product.display_price ?? product.price ?? 0;
-                        const priceNum = Number(rawPrice) || 0;
-                        return (
-                          <span className="text-base font-extrabold text-slate-900">
-                            ${priceNum.toFixed(2)}{' '}
-                            <span className="text-[10px] font-normal text-slate-400">inc GST</span>
-                          </span>
-                        );
-                      })()}
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2">
-                      <Link
-                        href={`/products/${product.slug}`}
-                        className="py-2 px-2 rounded-lg border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold text-[11px] flex items-center justify-center gap-1 transition text-center"
-                      >
-                        <span className="truncate">Templates</span>
-                        <ArrowRight className="w-3 h-3 shrink-0" />
-                      </Link>
-
-                      <Link
-                        href={`/design/${product.id}`}
-                        className="py-2 px-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-semibold text-[11px] flex items-center justify-center gap-1 shadow-2xs transition text-center"
-                      >
-                        <Palette className="w-3 h-3 shrink-0" />
-                        <span className="truncate">Design</span>
-                      </Link>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
+                      <h3 className="mt-2.5 truncate text-sm font-semibold text-slate-900 group-hover:text-violet-700">
+                        {product.name}
+                      </h3>
+                      <p className="mt-0.5 truncate text-xs text-slate-500">{categoryName}</p>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
+      </div>
+    </main>
   );
 }
