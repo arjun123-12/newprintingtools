@@ -3094,6 +3094,7 @@ export default function Designer({
               artwork_config: documentSettings,
             }}
             product={{ id: activePrintTemplate.productId, name: activePrintTemplate.productName }}
+            artworkShape={canvasManagerRef.current?.getGuidesSettings().artworkShape}
             onClose={() => setPrintPanelOpen(false)}
             prepareArtwork={prepareArtworkForCart}
             printSides={printSides}

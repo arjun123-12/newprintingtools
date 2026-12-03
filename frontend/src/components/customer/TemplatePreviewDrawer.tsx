@@ -4,6 +4,7 @@ import { useId, useState } from 'react';
 import { ImageOff, X } from 'lucide-react';
 import { formatImageUrl } from '@/utils/imageUrl';
 import { AddToCartModal } from '@/components/designer/controls/AddToCartModal';
+import type { PrintGuidesSettings } from '@/types/designer';
 
 interface TemplatePreviewDrawerProps {
   template: {
@@ -12,13 +13,14 @@ interface TemplatePreviewDrawerProps {
     artwork_config?: { width?: number; height?: number; unit?: string };
   };
   product: { id: string; name: string };
+  artworkShape?: PrintGuidesSettings['artworkShape'];
   onClose: () => void;
   prepareArtwork: () => Promise<string>;
   printSides: string;
   pageCount: number;
 }
 
-export function TemplatePreviewDrawer({ template, product, onClose, prepareArtwork, printSides, pageCount }: TemplatePreviewDrawerProps) {
+export function TemplatePreviewDrawer({ template, product, artworkShape, onClose, prepareArtwork, printSides, pageCount }: TemplatePreviewDrawerProps) {
   const titleId = useId();
   const [imageFailed, setImageFailed] = useState(false);
   const thumbnail = formatImageUrl(template.thumbnail_url);
@@ -51,20 +53,24 @@ export function TemplatePreviewDrawer({ template, product, onClose, prepareArtwo
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6">
-          <div className="flex aspect-[4/3] items-center justify-center overflow-hidden rounded-xl bg-slate-100 p-4">
-            {thumbnail && !imageFailed ? (
-              <img
-                src={thumbnail}
-                alt={`${template.name} template preview`}
-                onError={() => setImageFailed(true)}
-                className="h-full w-full object-contain"
-              />
-            ) : (
-              <div className="flex flex-col items-center gap-2 text-sm text-slate-600">
-                <ImageOff aria-hidden="true" className="h-7 w-7" />
-                Preview unavailable
-              </div>
-            )}
+          <div className="relative aspect-[4/3] overflow-hidden rounded-xl bg-slate-100">
+            <div className="absolute inset-4 flex items-center justify-center">
+              {thumbnail && !imageFailed ? (
+                <img
+                  src={thumbnail}
+                  alt={`${template.name} template preview`}
+                  onError={() => setImageFailed(true)}
+                  className={artworkShape === 'circle'
+                    ? 'max-h-full max-w-full object-contain [clip-path:circle(closest-side)]'
+                    : 'h-full w-full object-contain'}
+                />
+              ) : (
+                <div className="flex flex-col items-center gap-2 text-sm text-slate-600">
+                  <ImageOff aria-hidden="true" className="h-7 w-7" />
+                  Preview unavailable
+                </div>
+              )}
+            </div>
           </div>
 
           <h3 className="mt-5 text-sm font-semibold">Review</h3>
