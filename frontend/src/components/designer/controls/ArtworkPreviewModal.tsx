@@ -72,6 +72,7 @@ export const ArtworkPreviewModal: React.FC<ArtworkPreviewModalProps> = ({
   printSides = 'both',
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const isRoundArtwork = (canvasManager?.getGuidesSettings().artworkShape ?? documentSettings.guides?.artworkShape) === 'circle';
   const [previewDataUrl, setPreviewDataUrl] = useState<string | null>(null);
   const [resolvedPageThumbs, setResolvedPageThumbs] = useState<Record<number, string>>({});
   const [viewMode, setViewMode] = useState<PreviewMode>('3d');
@@ -686,6 +687,7 @@ export const ArtworkPreviewModal: React.FC<ArtworkPreviewModalProps> = ({
                   previewUrl={front3dUrl}
                   backPreviewUrl={back3dUrl}
                   artworkCrop={artworkCrop}
+                  isRoundArtwork={isRoundArtwork}
                   documentSettings={documentSettings}
                   dimensions={dimensions}
                 />
@@ -932,6 +934,7 @@ export const ArtworkPreviewModal: React.FC<ArtworkPreviewModalProps> = ({
                       style={{
                         width: `${trimWidthPx}px`,
                         height: `${trimHeightPx}px`,
+                        clipPath: isRoundArtwork ? 'circle(closest-side)' : undefined,
                       }}
                     >
                       {current2dUrl ? (

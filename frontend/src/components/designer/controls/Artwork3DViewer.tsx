@@ -26,6 +26,7 @@ interface Artwork3DViewerProps {
   autoRotateInitially?: boolean;
   artworkCrop?: { left: number; top: number; width: number; height: number; sourceWidth: number; sourceHeight: number };
   activeSide?: 'front' | 'back';
+  isRoundArtwork?: boolean;
 }
 
 export const Artwork3DViewer: React.FC<Artwork3DViewerProps> = ({
@@ -38,8 +39,10 @@ export const Artwork3DViewer: React.FC<Artwork3DViewerProps> = ({
   autoRotateInitially,
   activeSide,
   artworkCrop,
+  isRoundArtwork = false,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const faceClipPath = isRoundArtwork ? 'circle(closest-side)' : undefined;
 
   // Rotation angles in degrees
   const [rotX, setRotX] = useState<number>(isCompact ? 10 : 14);
@@ -297,6 +300,7 @@ export const Artwork3DViewer: React.FC<Artwork3DViewerProps> = ({
             className="absolute inset-0 bg-transparent rounded-none overflow-hidden backface-hidden ring-1 ring-black/10"
             style={{
               transform: 'translateZ(1.5px)',
+              clipPath: faceClipPath,
               boxShadow:
                 '0 0 0 1px rgba(0,0,0,0.08), 1px 1px 0 #cbd5e1, 2px 2px 0 #94a3b8, 0 20px 45px -10px rgba(0,0,0,0.5)',
             }}
@@ -334,6 +338,7 @@ export const Artwork3DViewer: React.FC<Artwork3DViewerProps> = ({
             className="absolute inset-0 bg-[#fbfbfb] rounded-none overflow-hidden backface-hidden ring-1 ring-black/10 flex flex-col items-center justify-center"
             style={{
               transform: 'rotateY(180deg) translateZ(1.5px)',
+              clipPath: faceClipPath,
               boxShadow:
                 '0 0 0 1px rgba(0,0,0,0.08), -1px 1px 0 #cbd5e1, -2px 2px 0 #94a3b8, 0 20px 45px -10px rgba(0,0,0,0.5)',
             }}
@@ -365,6 +370,7 @@ export const Artwork3DViewer: React.FC<Artwork3DViewerProps> = ({
             className="absolute inset-0 bg-slate-300 pointer-events-none rounded-none"
             style={{
               transform: 'translateZ(0px)',
+              clipPath: faceClipPath,
               boxShadow: '0 0 0 1px #cbd5e1',
             }}
           />
