@@ -105,6 +105,11 @@ const defaultInitialForm: ProductFormData = {
     shape: 'rectangle',
     cut_line_color: '#ef4444',
     customer_note: '',
+    auto_resize: {
+      enabled: false,
+      allow_custom_size: false,
+      sizes: [],
+    },
   },
   print_layout: null,
   design_template_ids: [],
@@ -193,6 +198,21 @@ const normalizeProduct = (p: any): ProductFormData => ({
     shape: p.artwork_module?.shape || 'rectangle',
     cut_line_color: p.artwork_module?.cut_line_color || '#ef4444',
     customer_note: p.artwork_module?.customer_note || '',
+    auto_resize: {
+      enabled: Boolean(p.artwork_module?.auto_resize?.enabled),
+      allow_custom_size: Boolean(p.artwork_module?.auto_resize?.allow_custom_size),
+      sizes: Array.isArray(p.artwork_module?.auto_resize?.sizes)
+        ? p.artwork_module.auto_resize.sizes.map((s: any, idx: number) => ({
+            id: String(s.id || `size-${idx}-${Date.now()}`),
+            name: String(s.name || `Size ${idx + 1}`),
+            width_mm: Number(s.width_mm) || 210,
+            height_mm: Number(s.height_mm) || 297,
+            bleed_mm: s.bleed_mm !== undefined && s.bleed_mm !== null && s.bleed_mm !== '' ? Number(s.bleed_mm) : null,
+            safe_area_mm: s.safe_area_mm !== undefined && s.safe_area_mm !== null && s.safe_area_mm !== '' ? Number(s.safe_area_mm) : null,
+            is_default: Boolean(s.is_default),
+          }))
+        : [],
+    },
   },
   print_layout: p.print_layout ?? null,
   folding_pricing: p.folding_pricing ?? null,

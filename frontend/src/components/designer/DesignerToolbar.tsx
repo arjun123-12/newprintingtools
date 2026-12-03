@@ -32,6 +32,7 @@ import {
   Move,
   ShoppingCart,
   Sparkles,
+  Scaling,
 } from 'lucide-react';
 import { DocumentSettings } from '@/types/designer';
 import { ZoomControls } from './controls/ZoomControls';
@@ -66,6 +67,8 @@ interface DesignerToolbarProps {
   onSaveVersion?: () => void;
   onOpenPreview?: () => void;
   onOpenCustomSize?: () => void;
+  autoResizeEnabled?: boolean;
+  onOpenAutoResize?: () => void;
   onExportPdf?: () => void;
   onExportPng?: () => void;
   onExportJpg?: () => void;
@@ -104,6 +107,8 @@ export const DesignerToolbar: React.FC<DesignerToolbarProps> = ({
   onSaveVersion,
   onOpenPreview,
   onOpenCustomSize,
+  autoResizeEnabled = false,
+  onOpenAutoResize,
   onExportPdf,
   onExportPng,
   onExportJpg,
@@ -169,8 +174,21 @@ export const DesignerToolbar: React.FC<DesignerToolbarProps> = ({
 
 
 
-          {/* Custom Banner / Size Trigger Button */}
-          {onOpenCustomSize && (
+          {/* Canva-Style Product Resize Button (only when Auto Resize is enabled for the product) */}
+          {autoResizeEnabled && onOpenAutoResize ? (
+            <button
+              type="button"
+              onClick={onOpenAutoResize}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-violet-200 bg-violet-50 hover:bg-violet-100 text-violet-800 font-semibold transition shadow-2xs"
+              title="Resize design between supported product sizes"
+            >
+              <Scaling className="w-3.5 h-3.5 text-violet-600" />
+              <span>Resize</span>
+              <span className="hidden lg:inline text-[11px] font-medium text-violet-600">
+                · {documentSettings.selectedSizeName ? `${documentSettings.selectedSizeName} (${documentSettings.width}×${documentSettings.height} ${documentSettings.unit})` : `${documentSettings.width} × ${documentSettings.height} ${documentSettings.unit}`}
+              </span>
+            </button>
+          ) : onOpenCustomSize ? (
             <button
               type="button"
               onClick={onOpenCustomSize}
@@ -182,7 +200,7 @@ export const DesignerToolbar: React.FC<DesignerToolbarProps> = ({
                 {documentSettings.width} × {documentSettings.height} {documentSettings.unit}
               </span>
             </button>
-          )}
+          ) : null}
         </div>
 
         {/* Editable Design Title */}

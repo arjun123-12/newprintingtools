@@ -152,7 +152,9 @@ class PricingCalculatorService
                 }
 
                 // If explicitly submitted but not found in configured options, reject rather than silently defaulting
-                if (!$matchedSide) {
+                $hasGsmSide = in_array($selectedSideKey, ['front_only', 'front_back'], true)
+                    && (!empty($matchedGsm['side_tiers'][$selectedSideKey]) || !empty($matchedGsm['sides'][$selectedSideKey]['tiers']));
+                if (!$matchedSide && !$hasGsmSide) {
                     throw new InvalidArgumentException("Selected printing configuration '{$selectedSideKey}' is invalid or unavailable for this product.");
                 }
 
@@ -183,7 +185,7 @@ class PricingCalculatorService
             }
 
             // 3. Resolve the authoritative fixed-total price for (GSM, Printing Side, Quantity)
-            $sideKey = $matchedSide['id'] ?? $matchedSide['side_type'] ?? $matchedSide['name'] ?? (empty($printingSides) && $selectedSideKey === 'front_back' ? 'front_back' : 'front_only');
+            $sideKey = $matchedSide['id'] ?? $matchedSide['side_type'] ?? $matchedSide['name'] ?? ($selectedSideKey === 'front_back' ? 'front_back' : 'front_only');
             $sideType = $matchedSide['side_type'] ?? ($sideKey === 'front_back' ? 'front_back' : 'front_only');
             $sideName = strtolower((string) ($matchedSide['name'] ?? ''));
             $isDoubleSided = in_array(strtolower((string) $sideType), ['front_back', 'both', 'double', 'two_sides'], true)
@@ -253,7 +255,9 @@ class PricingCalculatorService
 
             // Case B: If no side-specific tier in GSM, check GSM general tiers and Side tiers
             if ($matchedTier === null) {
-                $gsmTier = $matchedGsm && !empty($matchedGsm['tiers']) ? $findMatchingTier($matchedGsm['tiers']) : null;
+                $gsmTier = (!$isDoubleSided || !$hasExplicitSide) && !empty($matchedGsm['tiers'])
+                    ? $findMatchingTier($matchedGsm['tiers'])
+                    : null;
                 $sideTier = $matchedSide && !empty($matchedSide['tiers']) ? $findMatchingTier($matchedSide['tiers']) : null;
 
                 // Explicit side prices take priority over general GSM pricing.

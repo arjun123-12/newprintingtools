@@ -222,6 +222,22 @@ class GsmPrintingSidePricingCalculationTest extends TestCase
         $this->assertEquals(30.80, $result['total_inc_gst']);
     }
 
+    public function test_double_sided_gsm_rate_is_used_without_a_separate_side_option(): void
+    {
+        $product = $this->createGsmProduct();
+        $config = $product->printing_pricing;
+        $config['options'] = array_values(array_filter($config['options'], fn ($option) => $option['id'] !== 'front_back'));
+        $product->printing_pricing = $config;
+
+        $quote = (new PricingCalculatorService())->calculate($product, 100, [
+            'gsm_id' => 'gsm_128',
+            'printing_side_id' => 'front_back',
+        ]);
+
+        $this->assertSame('front_back', $quote['printing_config_details']['side_type']);
+        $this->assertEquals(30.80, $quote['total_inc_gst']);
+    }
+
     /**
      * Scenario 4: Valid combination with folding selected (per-order: $10.00).
      * Total = Printing ($28.00) + Folding ($10.00) = $38.00 ex GST.

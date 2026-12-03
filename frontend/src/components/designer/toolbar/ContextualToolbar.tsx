@@ -365,7 +365,10 @@ export const ContextualToolbar: React.FC<ContextualToolbarProps> = ({
   const contextualTab = useRef<{ tab: ActiveSidebarTab; context: string | null } | null>(null);
 
   const onSelectSidebarTab = setSidebarTab && ((tab: ActiveSidebarTab) => {
-    contextualTab.current = tab ? { tab, context: selectionContext } : null;
+    // Position includes the Layers tab, which changes selection when a row is clicked.
+    contextualTab.current = tab && tab !== 'position' && tab !== 'layers'
+      ? { tab, context: selectionContext }
+      : null;
     setSidebarTab(tab);
   });
 

@@ -173,12 +173,29 @@ export interface ProductSideItem {
   print_areas: PrintAreaItem[];
 }
 
+export interface AutoResizeSizeOption {
+  id: string;
+  name: string;
+  width_mm: number;
+  height_mm: number;
+  bleed_mm?: number | null;
+  safe_area_mm?: number | null;
+  is_default?: boolean;
+}
+
+export interface ProductAutoResizeConfig {
+  enabled: boolean;
+  allow_custom_size?: boolean;
+  sizes: AutoResizeSizeOption[];
+}
+
 export interface ProductArtworkModule {
   enabled: boolean;
   type: 'generic' | 'sticker' | 'label';
   shape: 'rectangle' | 'rounded_rectangle' | 'circle' | 'oval' | 'pill' | 'custom_die_cut';
   cut_line_color: string;
   customer_note: string;
+  auto_resize?: ProductAutoResizeConfig;
 }
 
 export interface ProductFormData {

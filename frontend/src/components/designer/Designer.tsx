@@ -10,9 +10,17 @@ import {
   DesignerTemplate,
   PrintSides,
   PrintSettings,
+  ProductAutoResizeConfig,
 } from '@/types/designer';
 import { calculateCanvasDimensions, calculateFitZoom } from './utils/dimensions';
-import { CanvasManager } from './canvas/CanvasManager';
+import {
+  buildResizedDocumentSettings,
+  ResizeMode,
+  ResizeTargetSpec,
+  ResizeWarning,
+  transformCanvasJsonWithResize,
+} from './utils/resizeEngine';
+import { CanvasManager, CUSTOM_CANVAS_PROPERTIES, DocumentHistorySnapshot } from './canvas/CanvasManager';
 import { DesignerToolbar } from './DesignerToolbar';
 import { DesignerSidebar } from './DesignerSidebar';
 import { DesignerCanvas } from './DesignerCanvas';
@@ -39,6 +47,7 @@ import { PreflightReport } from './utils/preflightCheck';
 import { FloatingDrawToolbar } from './toolbar/FloatingDrawToolbar';
 import { ArtworkPreviewModal } from './controls/ArtworkPreviewModal';
 import { CustomBannerSizeModal } from './controls/CustomBannerSizeModal';
+import { ResizeDesignModal } from './controls/ResizeDesignModal';
 import { AddToCartModal } from './controls/AddToCartModal';
 import { TemplatePreviewDrawer } from '@/components/customer/TemplatePreviewDrawer';
 import { PageManagerTray, PageData } from './controls/PageManagerTray';
@@ -164,6 +173,39 @@ function createArtworkPayloadFingerprint(metadata: unknown, pages: unknown[]): s
   }
 
   return `${totalLength}:${hashA >>> 0}:${hashB >>> 0}`;
+}
+
+function normalizeAutoResizeConfig(product: any): ProductAutoResizeConfig | null {
+  const raw = product?.artwork_module?.auto_resize;
+  if (!raw || typeof raw !== 'object' || !raw.enabled) return null;
+
+  const sizes = Array.isArray(raw.sizes)
+    ? raw.sizes
+        .filter((s: any) => s && Number(s.width_mm) > 0 && Number(s.height_mm) > 0)
+        .map((s: any, idx: number) => ({
+          id: String(s.id || `size-${idx}`),
+          name: String(s.name || `${s.width_mm} × ${s.height_mm} mm`),
+          width_mm: Number(s.width_mm),
+          height_mm: Number(s.height_mm),
+          bleed_mm:
+            s.bleed_mm !== undefined && s.bleed_mm !== null && s.bleed_mm !== ''
+              ? Number(s.bleed_mm)
+              : null,
+          safe_area_mm:
+            s.safe_area_mm !== undefined && s.safe_area_mm !== null && s.safe_area_mm !== ''
+              ? Number(s.safe_area_mm)
+              : null,
+          is_default: Boolean(s.is_default),
+        }))
+    : [];
+
+  if (sizes.length === 0 && !raw.allow_custom_size) return null;
+
+  return {
+    enabled: true,
+    allow_custom_size: Boolean(raw.allow_custom_size),
+    sizes,
+  };
 }
 
 function extractTemplatePages(
@@ -293,6 +335,10 @@ export default function Designer({
   const [preflightReport, setPreflightReport] = useState<PreflightReport | null>(null);
   const [isPreviewOpen, setIsPreviewOpen] = useState<boolean>(false);
   const [isCustomSizeOpen, setIsCustomSizeOpen] = useState<boolean>(false);
+  const [isResizeModalOpen, setIsResizeModalOpen] = useState<boolean>(false);
+  const [resizeWarnings, setResizeWarnings] = useState<ResizeWarning[]>([]);
+  const [productName, setProductName] = useState<string>('');
+  const [productAutoResize, setProductAutoResize] = useState<ProductAutoResizeConfig | null>(null);
   const [isAddToCartOpen, setIsAddToCartOpen] = useState<boolean>(false);
   const [printPanelOpen, setPrintPanelOpen] = useState(false);
   const [printTemplate, setPrintTemplate] = useState<{
@@ -783,6 +829,156 @@ export default function Designer({
     return updatedPages;
   }, [activePageIndex, pages]);
 
+  // Canva-style Product Auto Resize handler (supports active canvas, multi-page Front/Back, and Undo/Redo)
+  const handleApplyAutoResize = useCallback(
+    async ({
+      targetSpec,
+      mode: resizeMode,
+    }: {
+      targetSpec: ResizeTargetSpec;
+      mode: ResizeMode;
+    }) => {
+      const manager = canvasManagerRef.current;
+      const canvas = manager?.getCanvas();
+      if (!manager || !canvas) return;
+
+      const beforeDoc = { ...documentSettingsRef.current };
+      const beforeDims = { ...dimensionsRef.current };
+      const beforePages = await getCurrentPagesState(false);
+      const currentActiveIdx = activePageIndexRef.current ?? activePageIndex;
+      const beforeSideNames = [...sideNames];
+      const beforePrintSides = printSides;
+
+      const beforeSnapshot: DocumentHistorySnapshot = {
+        documentSettings: beforeDoc,
+        dimensions: beforeDims,
+        pages: beforePages.map((p) => ({
+          ...p,
+          canvasJson: JSON.parse(JSON.stringify(p.canvasJson)),
+        })),
+        activePageIndex: currentActiveIdx,
+        sideNames: beforeSideNames,
+        printSides: beforePrintSides,
+      };
+
+      const { documentSettings: nextDoc, dimensions: nextDims } =
+        buildResizedDocumentSettings(beforeDoc, targetSpec);
+
+      const aggregatedWarnings: ResizeWarning[] = [];
+      const nextInactivePages = new Map<number, PageData>();
+
+      for (let idx = 0; idx < beforePages.length; idx += 1) {
+        if (idx === currentActiveIdx) continue;
+        const page = beforePages[idx];
+        const hasContent =
+          Boolean(page.canvasJson?.objects?.length) ||
+          Boolean(page.canvasJson?.backgroundImage) ||
+          (typeof page.canvasJson?.background === 'object' && page.canvasJson?.background !== null);
+
+        if (hasContent) {
+          const safePageJson = await manager.prepareBackendTemplateJson(page.canvasJson);
+          const {
+            canvasJson: resizedPageJson,
+            analysis,
+            previewDataUrl,
+          } = await transformCanvasJsonWithResize(
+            safePageJson,
+            beforeDims,
+            nextDims,
+            resizeMode,
+            CUSTOM_CANVAS_PROPERTIES,
+            { renderPreview: true, previewMaxSidePx: 260 }
+          );
+          aggregatedWarnings.push(...analysis.warnings);
+          nextInactivePages.set(idx, {
+            ...page,
+            canvasJson: resizedPageJson,
+            thumbnail: previewDataUrl ?? null,
+          });
+        } else {
+          const nextBleedPx = Math.max(0, Number(nextDims.bleedPx) || 0);
+          nextInactivePages.set(idx, {
+            ...page,
+            thumbnail: null,
+            canvasJson: {
+              ...(page.canvasJson || { version: '6.0.0', objects: [] }),
+              width: nextDims.widthPx + nextBleedPx * 2,
+              height: nextDims.heightPx + nextBleedPx * 2,
+              background: beforeDoc.backgroundColor || '#ffffff',
+            },
+          });
+        }
+      }
+
+      let updatedPagesSnapshot: PageData[] = [];
+      const activeAnalysis = await manager.applyCanvasResize({
+        newDimensions: nextDims,
+        mode: resizeMode,
+        beforeSnapshot,
+        buildAfterSnapshot: (activeResizedJson) => {
+          updatedPagesSnapshot = beforePages.map((p, idx) => {
+            if (idx === currentActiveIdx) {
+              return {
+                ...p,
+                canvasJson: JSON.parse(JSON.stringify(activeResizedJson)),
+                thumbnail: p.thumbnail,
+              };
+            }
+            return nextInactivePages.get(idx) ?? p;
+          });
+          return {
+            documentSettings: nextDoc,
+            dimensions: nextDims,
+            pages: updatedPagesSnapshot,
+            activePageIndex: currentActiveIdx,
+            sideNames: beforeSideNames,
+            printSides: beforePrintSides,
+          };
+        },
+      });
+
+      let activeThumb: string | null = null;
+      try {
+        activeThumb = (await manager.getPageThumbnail()) ?? null;
+      } catch {
+        activeThumb = null;
+      }
+      if (activeThumb && updatedPagesSnapshot[currentActiveIdx]) {
+        updatedPagesSnapshot[currentActiveIdx] = {
+          ...updatedPagesSnapshot[currentActiveIdx],
+          thumbnail: activeThumb,
+        };
+      }
+
+      documentSettingsRef.current = nextDoc;
+      dimensionsRef.current = nextDims;
+      pagesRef.current = updatedPagesSnapshot;
+      setDocumentSettings(nextDoc);
+      setDimensions(nextDims);
+      setPages(updatedPagesSnapshot);
+
+      requestAnimationFrame(() => {
+        const { w, h } = containerDimensionsRef.current;
+        if (w > 0 && h > 0 && canvasManagerRef.current) {
+          canvasManagerRef.current.fitToViewport(w, h, 32, 48);
+          setIsAutoFit(true);
+        }
+      });
+
+      const allWarnings = [...activeAnalysis.warnings, ...aggregatedWarnings];
+      setResizeWarnings(allWarnings);
+      if (allWarnings.length === 0) {
+        setTemplateSavedMsg(
+          `Resized to ${nextDoc.width} × ${nextDoc.height} mm — press Ctrl+Z to undo anytime`
+        );
+        window.setTimeout(() => setTemplateSavedMsg(null), 3500);
+      }
+
+      scheduleAutosaveRef.current();
+    },
+    [activePageIndex, getCurrentPagesState, printSides, sideNames]
+  );
+
   const handleApplyDesignToBack = useCallback(async () => {
     if (!canvasManagerRef.current) return;
 
@@ -821,7 +1017,6 @@ export default function Designer({
         names[1] = 'Back';
         return names;
       });
-      setPrintSides('both');
     } else {
       // Back page already exists (index 1). Check if it already has a design
       const existingBack = updatedPages[1];
@@ -847,6 +1042,7 @@ export default function Designer({
       setPages(updatedPages);
       pagesRef.current = updatedPages;
     }
+    setPrintSides('both');
 
     // 4. If the user is currently looking at the back page, reload it immediately onto canvas
     if (activePageIndex === 1) {
@@ -1323,6 +1519,9 @@ export default function Designer({
               width_px: currentDimensions.widthPx,
               height_px: currentDimensions.heightPx,
               dpi: currentDocument.dpi || 300,
+              unit: currentDocument.unit || 'mm',
+              bleed: currentDocument.bleed ?? 3,
+              safe_area: currentDocument.safeArea ?? 3,
               thumbnail_url: thumbnailUrl,
             }
           );
@@ -1639,6 +1838,8 @@ export default function Designer({
             null;
           const artworkModule = p?.artwork_module?.enabled ? p.artwork_module : null;
           setProductArtworkModule(artworkModule);
+          setProductName(p?.name || '');
+          setProductAutoResize(normalizeAutoResizeConfig(p));
 
           const templateArtworkConfig = {
             width: resolvedWidth,
@@ -1849,6 +2050,10 @@ export default function Designer({
         if (artwork.product_id) {
           productIdRef.current = String(artwork.product_id);
         }
+        if ((artwork as any).product) {
+          setProductName((artwork as any).product.name || '');
+          setProductAutoResize(normalizeAutoResizeConfig((artwork as any).product));
+        }
       } catch (err) {
         if (isMounted && currentSequence === loadSequenceRef.current) setOpeningArtwork({ id: artworkIdProp, failed: true });
         console.warn('Could not pre-load artwork:', err);
@@ -1934,6 +2139,8 @@ export default function Designer({
         const resolvedPrintLayout = prod.print_layout || null;
         const artworkModule = prod.artwork_module?.enabled ? prod.artwork_module : null;
         setProductArtworkModule(artworkModule);
+        setProductName(prod.name || '');
+        setProductAutoResize(normalizeAutoResizeConfig(prod));
         canvasManager.updateGuidesSettings({
           artworkShape: artworkModule?.shape === 'custom_die_cut' ? 'rectangle' : (artworkModule?.shape || 'rectangle'),
           cutLineColor: artworkModule?.cut_line_color || '#000000',
@@ -2217,6 +2424,8 @@ export default function Designer({
     };
     const appliedArtworkModule = product?.artwork_module?.enabled ? product.artwork_module : null;
     setProductArtworkModule(appliedArtworkModule);
+    if (product?.name) setProductName(product.name);
+    if (product?.artwork_module) setProductAutoResize(normalizeAutoResizeConfig(product));
 
     // Extract pages from the selected template (1 page -> 1, 2 pages -> 2, 3 pages -> 3, etc.)
     const extracted = extractTemplatePages(
@@ -2519,6 +2728,33 @@ export default function Designer({
         setCanRedo(r);
       });
 
+      // Restore document dimensions & multi-page state when Undo/Redo crosses a resize boundary
+      const unsubscribeDocumentHistory = manager.onDocumentHistoryRestore((snapshot) => {
+        documentSettingsRef.current = snapshot.documentSettings;
+        dimensionsRef.current = snapshot.dimensions;
+        pagesRef.current = snapshot.pages;
+        activePageIndexRef.current = snapshot.activePageIndex;
+
+        setDocumentSettings(snapshot.documentSettings);
+        setDimensions(snapshot.dimensions);
+        setPages(snapshot.pages);
+        setActivePageIndex(snapshot.activePageIndex);
+        setSideNames(snapshot.sideNames);
+        setPrintSides(snapshot.printSides);
+        setActiveSide(
+          snapshot.activePageIndex === 1 && snapshot.pages.length === 2 ? 'back' : 'front'
+        );
+        setResizeWarnings([]);
+
+        requestAnimationFrame(() => {
+          const { w, h } = containerDimensionsRef.current;
+          if (w > 0 && h > 0 && canvasManagerRef.current) {
+            canvasManagerRef.current.fitToViewport(w, h, 32, 48);
+            setIsAutoFit(true);
+          }
+        });
+      });
+
       // Listen for pan mode events
       const unsubscribePanMode = manager.onPanModeChange((isPan) => {
         setIsPanMode(isPan);
@@ -2534,6 +2770,7 @@ export default function Designer({
         unsubscribeGuides();
         unsubscribePreflight();
         unsubscribeHistory();
+        unsubscribeDocumentHistory();
         unsubscribePanMode();
         manager.dispose();
         canvasManagerRef.current = null;
@@ -2572,7 +2809,8 @@ export default function Designer({
       }
 
       if (e.key === 'Escape') {
-        if (isPreviewOpen) setIsPreviewOpen(false);
+        if (isResizeModalOpen) setIsResizeModalOpen(false);
+        else if (isPreviewOpen) setIsPreviewOpen(false);
         else if (isCustomSizeOpen) setIsCustomSizeOpen(false);
         else manager.deselectAll();
       } else if (e.key === 'v' || e.key === 'V') {
@@ -2610,7 +2848,7 @@ export default function Designer({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleFitCanvas, handleSaveDraft, handleSelectMode, handlePanMode, handleToggleGuides, handleToggleRulers, handleTogglePanMode, isPanMode, isPreviewOpen, isCustomSizeOpen]);
+  }, [handleFitCanvas, handleSaveDraft, handleSelectMode, handlePanMode, handleToggleGuides, handleToggleRulers, handleTogglePanMode, isPanMode, isPreviewOpen, isCustomSizeOpen, isResizeModalOpen]);
 
   useEffect(() => {
     const hasAlert =
@@ -2684,6 +2922,8 @@ export default function Designer({
         onSaveVersion={handleSaveVersion}
         onOpenPreview={() => setIsPreviewOpen(true)}
         onOpenCustomSize={() => setIsCustomSizeOpen(true)}
+        autoResizeEnabled={Boolean(productAutoResize?.enabled)}
+        onOpenAutoResize={() => setIsResizeModalOpen(true)}
         onExportPdf={handleExportPdf}
         onExportPng={handleExportPng}
         onExportJpg={handleExportJpg}
@@ -2707,6 +2947,28 @@ export default function Designer({
         <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[80] bg-emerald-600 text-white px-4 py-2 rounded-xl text-xs font-bold shadow-xl flex items-center gap-2 animate-in fade-in slide-in-from-top-2 duration-150">
           <span>✓</span>
           <span>{templateSavedMsg}</span>
+        </div>
+      )}
+
+      {/* Resize Warnings Banner (non-destructive review notice) */}
+      {resizeWarnings.length > 0 && (
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[75] max-w-lg rounded-xl border border-amber-200 bg-amber-50/95 px-4 py-2.5 text-xs text-amber-900 shadow-lg backdrop-blur-sm">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+              <div>
+                <p className="font-bold">Resized with {resizeWarnings.length} layout review notice{resizeWarnings.length > 1 ? 's' : ''}</p>
+                <p className="mt-0.5 text-[11px] text-amber-800">{resizeWarnings[0].message}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setResizeWarnings([])}
+              className="rounded px-1.5 py-0.5 text-[11px] font-semibold text-amber-700 hover:bg-amber-100"
+            >
+              Dismiss
+            </button>
+          </div>
         </div>
       )}
 
@@ -2906,6 +3168,20 @@ export default function Designer({
         currentSettings={documentSettings}
         onApply={handleUpdateDocumentSettings}
       />
+
+      {/* Product-Specific Canva-Style Auto Resize Modal */}
+      {productAutoResize?.enabled && (
+        <ResizeDesignModal
+          isOpen={isResizeModalOpen}
+          onClose={() => setIsResizeModalOpen(false)}
+          productName={productName}
+          autoResizeConfig={productAutoResize}
+          currentSettings={documentSettings}
+          currentDimensions={dimensions}
+          canvasManager={canvasManager}
+          onApplyResize={handleApplyAutoResize}
+        />
+      )}
 
       {/* Add to Cart Modal */}
       <AddToCartModal

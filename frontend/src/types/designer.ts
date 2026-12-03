@@ -64,6 +64,22 @@ export interface ArtworkConfig {
   print_layout?: PrintLayoutConfig | null;
 }
 
+export interface AutoResizeSizeOption {
+  id: string;
+  name: string;
+  width_mm: number;
+  height_mm: number;
+  bleed_mm?: number | null;
+  safe_area_mm?: number | null;
+  is_default?: boolean;
+}
+
+export interface ProductAutoResizeConfig {
+  enabled: boolean;
+  allow_custom_size?: boolean;
+  sizes: AutoResizeSizeOption[];
+}
+
 export interface DocumentSettings {
   width: number;
   height: number;
@@ -73,6 +89,7 @@ export interface DocumentSettings {
   safeArea: number;
   margin?: number;
   name?: string;
+  selectedSizeName?: string;
   backgroundColor?: string;
   showGuides?: boolean;
   orientation?: 'landscape' | 'portrait';

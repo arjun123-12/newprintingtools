@@ -36,9 +36,15 @@ import {
   BackgroundSettings,
   ArtworkConfig,
   DocumentSettings,
+  PrintSides,
   UnitType,
   DesignerGradientValue,
 } from '@/types/designer';
+import {
+  resizeFabricCanvasObjects,
+  type ResizeMode,
+  type ResizeAnalysis,
+} from '../utils/resizeEngine';
 import { fabricGradientToDesignerGradient, colorOrGradientToCss, normalizeHexColor } from '@/utils/colorUtils';
 import { calculateCanvasDimensions } from '../utils/dimensions';
 import { CanvasGuides } from './CanvasGuides';
@@ -498,6 +504,15 @@ const PSD_TO_CANVAS_BLEND_MODES: Record<string, GlobalCompositeOperation> = {
   luminosity: 'luminosity',
 };
 
+export interface DocumentHistorySnapshot {
+  documentSettings: DocumentSettings;
+  dimensions: CanvasDimensions;
+  pages: Array<{ id: string; thumbnail: string | null; canvasJson: Record<string, any> }>;
+  activePageIndex: number;
+  sideNames: string[];
+  printSides: PrintSides;
+}
+
 export class CanvasManager {
   private canvas: Canvas | null = null;
   private dimensions: CanvasDimensions;
@@ -564,6 +579,7 @@ export class CanvasManager {
   private brushSettingsListeners: Set<BrushSettingsEventCallback> = new Set();
   private backgroundListeners: Set<BackgroundEventCallback> = new Set();
   private historyListeners: Set<(canUndo: boolean, canRedo: boolean) => void> = new Set();
+  private documentHistoryListeners: Set<(snapshot: DocumentHistorySnapshot) => void | Promise<void>> = new Set();
   private cropRequestListeners: Set<(target: FabricObject) => void> = new Set();
   private isPreflightScheduled: boolean = false;
   private preflightDebounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -11689,10 +11705,25 @@ export class CanvasManager {
 
       const previousState = this.undoStack[this.undoStack.length - 1];
       if (previousState) {
-        await this.canvas.loadFromJSON(JSON.parse(previousState));
+        const parsedState = JSON.parse(previousState);
+        const docSnapshot = parsedState?._documentSnapshot as DocumentHistorySnapshot | undefined;
+        if (parsedState && '_documentSnapshot' in parsedState) {
+          delete parsedState._documentSnapshot;
+        }
+
+        if (docSnapshot) {
+          this.setDimensions(docSnapshot.dimensions);
+          this.guides.setPrintLayout(docSnapshot.dimensions.printLayout || null);
+          for (const cb of this.documentHistoryListeners) {
+            await cb(docSnapshot);
+          }
+        }
+
+        await this.canvas.loadFromJSON(parsedState);
         this.restoreFramesAfterLoad();
         this.syncAllVisualEffects();
         this.refreshCanvasInteractivity();
+        this.syncArtworkBoundaryLines();
         this.canvas.requestRenderAll();
         this.notifySelection();
         this.notifyLayers();
@@ -11717,10 +11748,25 @@ export class CanvasManager {
       const nextState = this.redoStack.pop();
       if (nextState) {
         this.undoStack.push(nextState);
-        await this.canvas.loadFromJSON(JSON.parse(nextState));
+        const parsedState = JSON.parse(nextState);
+        const docSnapshot = parsedState?._documentSnapshot as DocumentHistorySnapshot | undefined;
+        if (parsedState && '_documentSnapshot' in parsedState) {
+          delete parsedState._documentSnapshot;
+        }
+
+        if (docSnapshot) {
+          this.setDimensions(docSnapshot.dimensions);
+          this.guides.setPrintLayout(docSnapshot.dimensions.printLayout || null);
+          for (const cb of this.documentHistoryListeners) {
+            await cb(docSnapshot);
+          }
+        }
+
+        await this.canvas.loadFromJSON(parsedState);
         this.restoreFramesAfterLoad();
         this.syncAllVisualEffects();
         this.refreshCanvasInteractivity();
+        this.syncArtworkBoundaryLines();
         this.canvas.requestRenderAll();
         this.notifySelection();
         this.notifyLayers();
@@ -11730,6 +11776,111 @@ export class CanvasManager {
     } catch (e) {
       console.warn('Failed to redo:', e);
     } finally {
+      this.isProcessingHistory = false;
+      this.notifyHistory();
+    }
+  }
+
+  public onDocumentHistoryRestore(
+    cb: (snapshot: DocumentHistorySnapshot) => void | Promise<void>
+  ): () => void {
+    this.documentHistoryListeners.add(cb);
+    return () => this.documentHistoryListeners.delete(cb);
+  }
+
+  /**
+   * Executes a smooth in-place Normal or Smart Resize on the active Fabric canvas,
+   * recalculates guides/dimensions without canvas re-initialization, and records an
+   * atomic Undo/Redo history snapshot covering dimensions and multi-page artwork.
+   */
+  public async applyCanvasResize(params: {
+    newDimensions: CanvasDimensions;
+    mode: ResizeMode;
+    beforeSnapshot: DocumentHistorySnapshot;
+    buildAfterSnapshot: (activeCanvasJson: Record<string, any>) => DocumentHistorySnapshot;
+  }): Promise<ResizeAnalysis> {
+    if (!this.canvas) {
+      return { warnings: [], adjustedCount: 0, totalObjects: 0 };
+    }
+
+    if (this.isFrameCropping()) {
+      await this.exitFrameCropMode(false);
+    }
+
+    if (this.historyDebounceTimer) {
+      clearTimeout(this.historyDebounceTimer);
+      this.historyDebounceTimer = null;
+    }
+
+    const oldDims = this.dimensions;
+    const { newDimensions, mode, beforeSnapshot, buildAfterSnapshot } = params;
+
+    // Ensure pre-resize canvas state sits at top of undo stack tagged with its document snapshot
+    if (this.undoStack.length === 0) {
+      this.saveHistoryState();
+    }
+    const lastIdx = this.undoStack.length - 1;
+    if (lastIdx >= 0) {
+      try {
+        const preParsed = JSON.parse(this.undoStack[lastIdx]);
+        preParsed._documentSnapshot = beforeSnapshot;
+        this.undoStack[lastIdx] = JSON.stringify(preParsed);
+      } catch {
+        // Ignore if parse fails
+      }
+    }
+
+    const prevRenderOnAddRemove = this.canvas.renderOnAddRemove;
+    this.isProcessingHistory = true;
+    this.canvas.renderOnAddRemove = false;
+
+    try {
+      this.canvas.discardActiveObject();
+
+      const analysis = resizeFabricCanvasObjects(this.canvas, oldDims, newDimensions, mode);
+
+      this.dimensions = newDimensions;
+      this.guides.setPrintLayout(newDimensions.printLayout || null);
+      this.guides.updateDimensions(newDimensions);
+      this.snapping.updateDimensions(newDimensions);
+      this.smartSpacingManager.updateDimensions(newDimensions);
+
+      this.zoom = Math.min(this.zoom, this.getMaxEditorZoom());
+      const editorSize = this.getEditorCanvasSize(this.zoom);
+      this.canvas.setDimensions({
+        width: editorSize.width,
+        height: editorSize.height,
+      });
+      this.canvas.setZoom(this.zoom);
+      this.applyEditorViewportTransform(this.zoom);
+      this.syncArtworkBoundaryLines();
+      this.canvas.calcOffset();
+      this.canvas.forEachObject((obj) => obj.setCoords());
+      this.canvas.requestRenderAll();
+
+      const activeResizedJson = this.canvas.toObject(CUSTOM_CANVAS_PROPERTIES);
+      const afterSnapshot = buildAfterSnapshot(activeResizedJson);
+      const afterEntry = JSON.stringify({
+        ...activeResizedJson,
+        _documentSnapshot: afterSnapshot,
+      });
+
+      this.undoStack.push(afterEntry);
+      if (this.undoStack.length > this.maxHistoryLength) {
+        this.undoStack.shift();
+      }
+      this.redoStack = [];
+
+      this.notifySelection();
+      this.notifyLayers();
+      this.notifyPreflight();
+      this.notifyBackground();
+      this.notifyZoom();
+      this.emitArtworkChange();
+
+      return analysis;
+    } finally {
+      this.canvas.renderOnAddRemove = prevRenderOnAddRemove;
       this.isProcessingHistory = false;
       this.notifyHistory();
     }
@@ -13732,5 +13883,7 @@ export class CanvasManager {
     this.drawingModeListeners.clear();
     this.panModeListeners.clear();
     this.brushSettingsListeners.clear();
+    this.historyListeners.clear();
+    this.documentHistoryListeners.clear();
   }
 }

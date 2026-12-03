@@ -30,6 +30,9 @@ export interface ArtworkDraftPayload {
   width_px: number;
   height_px: number;
   dpi: number;
+  unit?: string;
+  bleed?: number | null;
+  safe_area?: number | null;
   thumbnail_url?: string | null;
   customer_notes?: string | null;
 }
