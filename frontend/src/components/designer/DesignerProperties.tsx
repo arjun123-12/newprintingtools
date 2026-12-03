@@ -260,6 +260,18 @@ export const DesignerProperties: React.FC<DesignerPropertiesProps> = ({
               <div className="w-full h-36 rounded overflow-hidden">
                 <Artwork3DViewer
                   previewUrl={previewUrl}
+                  artworkCrop={
+                    bleedP > 0 && totalW > bleedP * 2 && totalH > bleedP * 2
+                      ? {
+                          left: bleedP,
+                          top: bleedP,
+                          width: totalW - bleedP * 2,
+                          height: totalH - bleedP * 2,
+                          sourceWidth: totalW,
+                          sourceHeight: totalH,
+                        }
+                      : undefined
+                  }
                   documentSettings={documentSettings}
                   dimensions={dimensions || { widthPx: totalW, heightPx: totalH, bleedPx: bleedP, widthMm: 85, heightMm: 55, bleedMm: 3, safeZoneMm: 3, safeZonePx: 0, totalWidthPx: totalW, totalHeightPx: totalH, dpi: 300 }}
                   isCompact={true}

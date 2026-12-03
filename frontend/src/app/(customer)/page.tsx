@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React from 'react';
 import Link from 'next/link';
 import {
   Menu,
@@ -20,100 +20,11 @@ import {
   Layers,
   Type,
   Image as ImageIcon,
-  Flame,
-  Megaphone,
-  Signpost,
-  Tag,
-  FileText,
-  Shirt,
-  PartyPopper,
-  Box,
   WandSparkles,
-  MessageCircle,
-  Eye,
-  CheckCircle2,
 } from 'lucide-react';
+import { CanvaProductTypesSection } from '@/components/customer/CanvaProductTypesSection';
 
 export default function CustomerHomePage() {
-  const [activeCategoryFilter, setActiveCategoryFilter] = useState('popular');
-
-  const categories = [
-    { id: 'popular', name: 'Popular', icon: Flame },
-    { id: 'marketing', name: 'Marketing', icon: Megaphone },
-    { id: 'signage', name: 'Signage', icon: Signpost },
-    { id: 'stickers', name: 'Stickers', icon: Tag },
-    { id: 'stationery', name: 'Business Stationery', icon: FileText },
-    { id: 'apparel', name: 'Apparel', icon: Shirt },
-    { id: 'events', name: 'Events', icon: PartyPopper },
-    { id: 'packaging', name: 'Packaging', icon: Box },
-  ];
-
-  const popularProducts = [
-    {
-      id: 'business-cards',
-      title: 'Business Cards',
-      price: 'From $39.00',
-      image: 'https://images.unsplash.com/photo-1589829545856-d10d557cf95f?auto=format&fit=crop&w=600&q=80',
-      link: '/categories/business-cards',
-      category: 'popular',
-    },
-    {
-      id: 'flyers',
-      title: 'Flyers',
-      price: 'From $69.00',
-      image: 'https://images.unsplash.com/photo-1542744094-3a31f272c490?auto=format&fit=crop&w=600&q=80',
-      link: '/categories/flyers',
-      category: 'popular',
-    },
-    {
-      id: 'brochures',
-      title: 'Brochures',
-      price: 'From $99.00',
-      image: 'https://images.unsplash.com/photo-1606836577743-f3f858d966ba?auto=format&fit=crop&w=600&q=80',
-      link: '/products',
-      category: 'popular',
-    },
-    {
-      id: 'posters',
-      title: 'Posters',
-      price: 'From $49.00',
-      image: 'https://images.unsplash.com/photo-1579783900882-c0d3dad7b119?auto=format&fit=crop&w=600&q=80',
-      link: '/products',
-      category: 'popular',
-    },
-    {
-      id: 'vinyl-banners',
-      title: 'Vinyl Banners',
-      price: 'From $89.00',
-      image: 'https://images.unsplash.com/photo-1563986768609-322da13575f3?auto=format&fit=crop&w=600&q=80',
-      link: '/categories/banners',
-      category: 'popular',
-    },
-    {
-      id: 'pull-up-banners',
-      title: 'Pull Up Banners',
-      price: 'From $199.00',
-      image: 'https://images.unsplash.com/photo-1541701494587-cb58502866ab?auto=format&fit=crop&w=600&q=80',
-      link: '/categories/banners',
-      category: 'popular',
-    },
-    {
-      id: 'a-frames',
-      title: 'A-Frames',
-      price: 'From $189.00',
-      image: 'https://images.unsplash.com/photo-1513151233558-d860c5398176?auto=format&fit=crop&w=600&q=80',
-      link: '/categories/signage',
-      category: 'popular',
-    },
-    {
-      id: 'stickers-labels',
-      title: 'Stickers & Labels',
-      price: 'From $39.00',
-      image: 'https://images.unsplash.com/photo-1607344645866-009c320c5ab8?auto=format&fit=crop&w=600&q=80',
-      link: '/products',
-      category: 'popular',
-    },
-  ];
 
   const industries = [
     {
@@ -394,135 +305,10 @@ export default function CustomerHomePage() {
         </div>
       </section>
 
-      <section className="border-b border-violet-100 bg-gradient-to-br from-slate-950 via-indigo-950 to-violet-950 py-12 sm:py-16">
-        <div className="mx-auto grid max-w-7xl items-center gap-8 px-4 sm:px-6 lg:grid-cols-[1.1fr_0.9fr] lg:px-8">
-          <div>
-            <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-bold tracking-wide text-violet-100">
-              <Sparkles className="h-3.5 w-3.5" />
-              YOUR IDEA, BEAUTIFULLY PRINTED
-            </span>
-            <h2 className="mt-4 max-w-2xl text-3xl font-black tracking-tight text-white sm:text-4xl">
-              Have an idea? Let our design team bring it to life.
-            </h2>
-            <p className="mt-3 max-w-xl text-sm leading-6 text-indigo-100/80 sm:text-base">
-              Tell us what you have in mind, share a reference, and review your design preview online before it goes to print.
-            </p>
-            <Link
-              href="/design-request"
-              className="mt-6 inline-flex items-center gap-2 rounded-xl bg-white px-5 py-3.5 text-sm font-extrabold text-indigo-950 shadow-lg shadow-black/20 transition-all hover:-translate-y-0.5 hover:bg-violet-50"
-            >
-              Start your design request <ArrowRight className="h-4 w-4" />
-            </Link>
-            <p className="mt-3 text-xs text-indigo-100/60">Share your brief now. We’ll email you when your preview is ready.</p>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-1">
-            {[
-              { icon: MessageCircle, title: 'Tell us your idea', copy: 'Add your product details and reference images.' },
-              { icon: Eye, title: 'Review your preview', copy: 'See the design and request changes online.' },
-              { icon: CheckCircle2, title: 'Approve when ready', copy: 'Once approved, we’ll help you get it printed.' },
-            ].map(({ icon: Icon, title, copy }, index) => (
-              <div key={title} className="flex items-start gap-3 rounded-2xl border border-white/10 bg-white/[0.07] p-4 backdrop-blur-sm">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-violet-400/15 text-violet-200">
-                  <Icon className="h-4 w-4" />
-                </div>
-                <div>
-                  <p className="text-sm font-bold text-white"><span className="mr-1.5 text-violet-300">0{index + 1}</span>{title}</p>
-                  <p className="mt-1 text-xs leading-5 text-indigo-100/65">{copy}</p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
       {/* ─────────────────────────────────────────────────────────────
-          3. POPULAR PRODUCTS SECTION
+          3. CANVA-STYLE PRODUCT TYPES & ALL PRODUCTS SECTION
       ───────────────────────────────────────────────────────────── */}
-      <section className="py-12 bg-white">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          {/* Header */}
-          <div className="flex items-center justify-between mb-8">
-            <h2 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-              Popular Products
-            </h2>
-            <Link
-              href="/products"
-              className="text-xs sm:text-sm font-bold text-blue-600 hover:text-blue-700 flex items-center gap-1 group"
-            >
-              <span>View All Products</span>
-              <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
-            </Link>
-          </div>
-
-          {/* 8 Product Cards Grid */}
-          <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-4 gap-4 sm:gap-6">
-            {popularProducts.map((product) => (
-              <div
-                key={product.id}
-                className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs hover:shadow-md transition-all group flex flex-col"
-              >
-                {/* Product Image Frame */}
-                <Link href={product.link} className="relative h-44 sm:h-48 w-full bg-slate-100 overflow-hidden block">
-                  <img
-                    src={product.image}
-                    alt={product.title}
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                    loading="lazy"
-                    decoding="async"
-                  />
-                </Link>
-
-                {/* Card Content */}
-                <div className="p-4 flex-1 flex flex-col justify-between">
-                  <div>
-                    <Link href={product.link} className="block">
-                      <h3 className="font-bold text-sm sm:text-base text-slate-900 group-hover:text-blue-600 transition-colors">
-                        {product.title}
-                      </h3>
-                    </Link>
-                    <p className="text-xs sm:text-sm text-slate-600 font-semibold mt-1">
-                      {product.price}
-                    </p>
-                  </div>
-
-                  <div className="pt-3 mt-3 border-t border-slate-100 flex items-center justify-between">
-                    <Link
-                      href={product.link}
-                      className="text-xs font-bold text-blue-600 hover:text-blue-700 flex items-center gap-1 group/btn"
-                    >
-                      <span>Order Now</span>
-                      <ArrowRight className="w-3.5 h-3.5 group-hover/btn:translate-x-0.5 transition-transform" />
-                    </Link>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {/* Filter Pills Underneath */}
-          <div className="flex items-center justify-center gap-2 flex-wrap pt-8">
-            {categories.map((cat) => {
-              const Icon = cat.icon;
-              const isActive = activeCategoryFilter === cat.id;
-              return (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => setActiveCategoryFilter(cat.id)}
-                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold transition-all cursor-pointer ${
-                    isActive
-                      ? 'bg-blue-600 text-white shadow-sm'
-                      : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-300'
-                  }`}
-                >
-                  <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-white' : 'text-slate-500'}`} />
-                  <span>{cat.name}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </section>
+      <CanvaProductTypesSection />
 
       {/* ─────────────────────────────────────────────────────────────
           4. "3 EASY WAYS TO ORDER" SECTION
