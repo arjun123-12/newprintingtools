@@ -2932,7 +2932,7 @@ export default function Designer({
         canvasManager={canvasManager}
         preflightReport={preflightReport}
         onAddToCart={activePrintTemplate ? () => setPrintPanelOpen(true) : handleAddToCartClick}
-        printOptionsLabel={activePrintTemplate ? 'Print options' : undefined}
+        printOptionsLabel={activePrintTemplate ? 'Review & print' : undefined}
         isAdminTemplateMode={
           mode === 'admin-template' ||
           (typeof window !== 'undefined'
