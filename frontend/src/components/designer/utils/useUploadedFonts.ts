@@ -35,6 +35,13 @@ export function useUploadedFonts(enabled = true) {
     }),
     getNextPageParam: (last) => last.current_page < last.last_page ? last.current_page + 1 : undefined,
   });
+  const { data, fetchNextPage, hasNextPage, isFetching, isError } = query;
+  useEffect(() => {
+    if (enabled && hasNextPage && !isFetching && !isError) {
+      void fetchNextPage({ cancelRefetch: false });
+    }
+  }, [enabled, data, fetchNextPage, hasNextPage, isFetching, isError]);
+
   const fonts = useMemo(() => {
     const list = new Map<string, UploadedFont>();
     for (const page of query.data?.pages ?? []) {
