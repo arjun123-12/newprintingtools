@@ -73,7 +73,7 @@ class EmployeeAttendanceTest extends TestCase
 
         $attendance = Attendance::where('user_id', $this->staffUser->id)->first();
         $this->assertNotNull($attendance);
-        $this->assertEquals(now()->toDateString(), $attendance->date->toDateString());
+        $this->assertEquals(now('Australia/Adelaide')->toDateString(), $attendance->date->toDateString());
         $this->assertEquals(Attendance::STATUS_ACTIVE, $attendance->status);
         $this->assertNull($attendance->logout_at);
         $this->assertEquals(0, $attendance->active_seconds);
@@ -230,7 +230,7 @@ class EmployeeAttendanceTest extends TestCase
     {
         $attendance = Attendance::create([
             'user_id' => $this->staffUser->id,
-            'date' => now()->toDateString(),
+            'date' => now('Australia/Adelaide')->toDateString(),
             'login_at' => now()->subHours(2),
             'last_heartbeat_at' => now()->subMinutes(5), // Stale (> 150s)
             'status' => Attendance::STATUS_ACTIVE,
@@ -242,11 +242,39 @@ class EmployeeAttendanceTest extends TestCase
         $this->assertEquals('disconnected', $attendance->effective_status, 'Should compute disconnected when connection is lost');
     }
 
+    public function test_open_session_does_not_carry_into_the_next_adelaide_day(): void
+    {
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-06 23:55', 'Australia/Adelaide')->utc());
+        $token = $this->staffUser->createToken('admin-panel', ['*'])->plainTextToken;
+        $this->withToken($token)->postJson('/api/v1/attendance/login')->assertOk();
+        $this->postJson('/api/v1/attendance/heartbeat', ['active_seconds_delta' => 60])->assertOk();
+        $old = Attendance::where('user_id', $this->staffUser->id)->firstOrFail();
+
+        $this->travel(10)->minutes();
+        $this->postJson('/api/v1/attendance/heartbeat', ['active_seconds_delta' => 60])
+            ->assertOk()->assertJsonPath('data.attendance', null);
+        $this->assertNotNull($old->fresh()->logout_at);
+        $this->assertSame(60, $old->fresh()->active_seconds);
+
+        $this->postJson('/api/v1/attendance/login')->assertOk()
+            ->assertJsonPath('data.attendance.date', '2026-12-07')
+            ->assertJsonPath('data.attendance.working_seconds', 0);
+    }
+
+    public function test_staff_cannot_read_attendance_reports_even_with_the_permission(): void
+    {
+        $this->staffUser->update(['permissions' => ['attendance']]);
+        $token = $this->staffUser->createToken('admin-panel', ['*'])->plainTextToken;
+        $this->withToken($token)->getJson('/api/v1/admin/attendances')->assertForbidden();
+        $this->getJson('/api/v1/admin/attendances/summary')->assertForbidden();
+        $this->postJson('/api/v1/attendance/login')->assertOk();
+    }
+
     public function test_admin_attendance_listing_and_summary(): void
     {
         Attendance::create([
             'user_id' => $this->staffUser->id,
-            'date' => now()->toDateString(),
+            'date' => now('Australia/Adelaide')->toDateString(),
             'login_at' => now()->subHours(3),
             'last_heartbeat_at' => now(),
             'status' => Attendance::STATUS_ACTIVE,

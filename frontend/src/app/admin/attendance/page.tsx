@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { apiClient } from '@/services/api/client';
 import { API_ENDPOINTS } from '@/services/api/endpoints';
+import { ATTENDANCE_TIME_ZONE, attendanceToday } from '@/utils/attendanceDate';
 
 interface UserInfo {
   id: number;
@@ -68,7 +69,7 @@ function formatTime(isoString: string | null | undefined): string {
   if (!isoString) return '—';
   try {
     const d = new Date(isoString);
-    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return d.toLocaleTimeString('en-AU', { timeZone: ATTENDANCE_TIME_ZONE, hour: '2-digit', minute: '2-digit' });
   } catch {
     return '—';
   }
@@ -78,7 +79,7 @@ function formatDate(dateStr: string | null | undefined): string {
   if (!dateStr) return '—';
   try {
     const d = new Date(dateStr);
-    return d.toLocaleDateString('en-AU', { day: '2-digit', month: 'short', year: 'numeric' });
+    return d.toLocaleDateString('en-AU', { timeZone: 'UTC', day: '2-digit', month: 'short', year: 'numeric' });
   } catch {
     return dateStr;
   }
@@ -95,12 +96,11 @@ export default function AdminAttendancePage() {
   });
 
   const [search, setSearch] = useState('');
-  const [selectedDate, setSelectedDate] = useState(() => {
-    return new Date().toISOString().split('T')[0];
-  });
+  const [selectedDate, setSelectedDate] = useState(attendanceToday);
   const [selectedStatus, setSelectedStatus] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [listError, setListError] = useState(false);
 
   const fetchAttendances = useCallback(
     async (page = 1) => {
@@ -113,25 +113,30 @@ export default function AdminAttendancePage() {
         if (selectedDate) params.date = selectedDate;
         if (selectedStatus) params.status = selectedStatus;
 
-        const [listRes, sumRes] = await Promise.all([
+        const [listResult, summaryResult] = await Promise.allSettled([
           apiClient.get(API_ENDPOINTS.ADMIN_ATTENDANCES, { params }),
           apiClient.get(API_ENDPOINTS.ADMIN_ATTENDANCES_SUMMARY, {
             params: selectedDate ? { date: selectedDate } : {},
           }),
         ]);
 
-        if (listRes.data?.success) {
+        if (listResult.status === 'fulfilled' && listResult.value.data?.success) {
+          const listRes = listResult.value;
+          setListError(false);
           setAttendances(listRes.data.data || []);
           if (listRes.data.pagination) {
             setPagination(listRes.data.pagination);
           }
+        } else {
+          setListError(true);
         }
 
-        if (sumRes.data?.success) {
-          setSummary(sumRes.data.data || null);
-        }
+        setSummary(summaryResult.status === 'fulfilled' && summaryResult.value.data?.success
+          ? summaryResult.value.data.data || null
+          : null);
       } catch (err) {
         console.error('Failed to load attendances', err);
+        setListError(true);
       } finally {
         setLoading(false);
         setRefreshing(false);
@@ -163,7 +168,7 @@ export default function AdminAttendancePage() {
 
   const handleResetFilters = () => {
     setSearch('');
-    setSelectedDate(new Date().toISOString().split('T')[0]);
+    setSelectedDate(attendanceToday());
     setSelectedStatus('');
   };
 
@@ -341,7 +346,7 @@ export default function AdminAttendancePage() {
               />
               <button
                 type="button"
-                onClick={() => setSelectedDate(new Date().toISOString().split('T')[0])}
+                onClick={() => setSelectedDate(attendanceToday())}
                 className="rounded-xl border border-slate-200 bg-slate-100 px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-200"
               >
                 Today
@@ -363,7 +368,7 @@ export default function AdminAttendancePage() {
             </select>
           </div>
 
-          {(search || selectedStatus || selectedDate !== new Date().toISOString().split('T')[0]) && (
+          {(search || selectedStatus || selectedDate !== attendanceToday()) && (
             <button
               type="button"
               onClick={handleResetFilters}
@@ -415,6 +420,12 @@ export default function AdminAttendancePage() {
                     <td className="py-4 pl-3 pr-6 text-right"><div className="ml-auto h-5 w-18 rounded-full bg-slate-200" /></td>
                   </tr>
                 ))
+              ) : listError ? (
+                <tr>
+                  <td colSpan={9} className="py-12 text-center text-sm text-slate-700" role="alert">
+                    Attendance records could not be loaded. Use Refresh to try again.
+                  </td>
+                </tr>
               ) : attendances.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="py-12 text-center text-slate-500">
@@ -511,7 +522,7 @@ export default function AdminAttendancePage() {
         </div>
 
         {/* Pagination Controls */}
-        {pagination.total > 0 && (
+        {!listError && pagination.total > 0 && (
           <div className="flex items-center justify-between border-t border-slate-200 bg-white px-6 py-3.5 text-xs text-slate-600">
             <div>
               Showing{' '}

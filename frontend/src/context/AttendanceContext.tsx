@@ -1,5 +1,7 @@
 'use client';
 
+import { attendanceToday } from '@/utils/attendanceDate';
+
 import React, {
   createContext,
   useContext,
@@ -176,6 +178,7 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
           statusRef.current = 'logged_out';
           setActiveBreak(null);
           setSessionDurationSeconds(0);
+          setWorkingDurationSeconds(0);
           setCurrentBreakDurationSeconds(0);
           setTotalBreakSeconds(att?.break_seconds ?? 0);
           return;
@@ -220,6 +223,15 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
       setActiveBreak(null);
     }
   }, [isEmployee, refreshAttendance]);
+
+  useEffect(() => {
+    if (!isEmployee || !attendance || status === 'logged_out') return;
+
+    const timer = setInterval(() => {
+      if (attendance.date !== attendanceToday()) void refreshAttendance();
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [isEmployee, attendance, status, refreshAttendance]);
 
   // Explicit attendance Login button (Clock In)
   const attendanceLogin = useCallback(async () => {

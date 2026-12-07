@@ -12,18 +12,39 @@ use Illuminate\Support\Facades\DB;
 
 class AttendanceService
 {
+    private const TIMEZONE = 'Australia/Adelaide';
+
+    private function getOpenAttendance(User $user): ?Attendance
+    {
+        $openSessions = Attendance::where('user_id', $user->id)
+            ->whereNull('logout_at')
+            ->latest('id')
+            ->lockForUpdate()
+            ->get();
+
+        $today = Carbon::today(self::TIMEZONE)->toDateString();
+        $current = null;
+        foreach ($openSessions as $attendance) {
+            if ($attendance->date->toDateString() === $today) {
+                $current ??= $attendance;
+                continue;
+            }
+
+            $midnight = Carbon::parse($attendance->date->toDateString(), self::TIMEZONE)->addDay()->utc();
+            $lastSeen = $attendance->last_heartbeat_at ?? $attendance->login_at;
+            $this->closeAttendance($attendance, $lastSeen->min($midnight)->max($attendance->login_at));
+        }
+
+        return $current;
+    }
+
     /**
      * Get currently active/open attendance session for the employee, if any exists.
      * Does NOT automatically create an attendance session.
      */
     public function getCurrentAttendance(User $user): ?Attendance
     {
-        $attendance = Attendance::where('user_id', $user->id)
-            ->whereNull('logout_at')
-            ->latest('id')
-            ->first();
-
-        return $attendance ? $attendance->load('activeBreak') : null;
+        return DB::transaction(fn () => $this->getOpenAttendance($user)?->load('activeBreak'));
     }
 
     /**
@@ -33,15 +54,10 @@ class AttendanceService
      */
     public function startAttendanceLogin(User $user, ?string $ip = null, ?string $userAgent = null): Attendance
     {
-        $today = Carbon::today()->toDateString();
-
-        return DB::transaction(function () use ($user, $today, $ip, $userAgent) {
+        return DB::transaction(function () use ($user, $ip, $userAgent) {
+            User::whereKey($user->id)->lockForUpdate()->firstOrFail();
             // Check for an existing open attendance
-            $attendance = Attendance::where('user_id', $user->id)
-                ->whereNull('logout_at')
-                ->latest('id')
-                ->lockForUpdate()
-                ->first();
+            $attendance = $this->getOpenAttendance($user);
 
             if ($attendance) {
                 if ($attendance->status === Attendance::STATUS_LOGGED_OUT) {
@@ -56,7 +72,7 @@ class AttendanceService
             // Create new attendance session for today with Laravel server timestamp
             $attendance = Attendance::create([
                 'user_id' => $user->id,
-                'date' => $today,
+                'date' => Carbon::today(self::TIMEZONE)->toDateString(),
                 'login_at' => now(),
                 'last_heartbeat_at' => now(),
                 'status' => Attendance::STATUS_ACTIVE,
@@ -91,11 +107,7 @@ class AttendanceService
         ?string $status = null
     ): ?Attendance {
         return DB::transaction(function () use ($user, $activeSecondsDelta, $idleSecondsDelta, $status) {
-            $attendance = Attendance::where('user_id', $user->id)
-                ->whereNull('logout_at')
-                ->latest('id')
-                ->lockForUpdate()
-                ->first();
+            $attendance = $this->getOpenAttendance($user);
 
             if (!$attendance) {
                 // If attendance is closed/logged out, heartbeat does not recreate it
@@ -139,11 +151,7 @@ class AttendanceService
         }
 
         return DB::transaction(function () use ($user, $status) {
-            $attendance = Attendance::where('user_id', $user->id)
-                ->whereNull('logout_at')
-                ->latest('id')
-                ->lockForUpdate()
-                ->first();
+            $attendance = $this->getOpenAttendance($user);
 
             if (!$attendance) {
                 return null;
@@ -168,11 +176,7 @@ class AttendanceService
     public function startBreak(User $user): AttendanceBreak
     {
         return DB::transaction(function () use ($user) {
-            $attendance = Attendance::where('user_id', $user->id)
-                ->whereNull('logout_at')
-                ->latest('id')
-                ->lockForUpdate()
-                ->first();
+            $attendance = $this->getOpenAttendance($user);
 
             if (!$attendance) {
                 throw new \RuntimeException('No active attendance session found to start a break.');
@@ -209,11 +213,7 @@ class AttendanceService
     public function endBreak(User $user): Attendance
     {
         return DB::transaction(function () use ($user) {
-            $attendance = Attendance::where('user_id', $user->id)
-                ->whereNull('logout_at')
-                ->latest('id')
-                ->lockForUpdate()
-                ->first();
+            $attendance = $this->getOpenAttendance($user);
 
             if (!$attendance) {
                 throw new \RuntimeException('No active attendance session found.');
@@ -251,39 +251,38 @@ class AttendanceService
     public function logout(User $user): ?Attendance
     {
         return DB::transaction(function () use ($user) {
-            $attendance = Attendance::where('user_id', $user->id)
-                ->whereNull('logout_at')
-                ->latest('id')
-                ->lockForUpdate()
-                ->first();
+            $attendance = $this->getOpenAttendance($user);
 
             if (!$attendance) {
                 return null;
             }
 
-            $now = now();
-
-            // Close any open break cleanly
-            $openBreaks = AttendanceBreak::where('attendance_id', $attendance->id)
-                ->whereNull('ended_at')
-                ->get();
-
-            foreach ($openBreaks as $break) {
-                $duration = $break->elapsedSecondsAt($now);
-                $break->ended_at = $now;
-                $break->duration_seconds = $duration;
-                $break->save();
-                $attendance->break_seconds += $duration;
-            }
-
-            $attendance->logout_at = $now;
-            $attendance->status = Attendance::STATUS_LOGGED_OUT;
-            $attendance->last_heartbeat_at = $now;
-            $attendance->total_duration_seconds = (int) ($attendance->active_seconds + $attendance->idle_seconds);
-            $attendance->save();
+            $this->closeAttendance($attendance, now());
 
             return $attendance;
         });
+    }
+
+    private function closeAttendance(Attendance $attendance, Carbon $now): void
+    {
+        // Close any open break cleanly
+        $openBreaks = AttendanceBreak::where('attendance_id', $attendance->id)
+            ->whereNull('ended_at')
+            ->get();
+
+        foreach ($openBreaks as $break) {
+            $duration = $break->elapsedSecondsAt($now);
+            $break->ended_at = $now;
+            $break->duration_seconds = $duration;
+            $break->save();
+            $attendance->break_seconds += $duration;
+        }
+
+        $attendance->logout_at = $now;
+        $attendance->status = Attendance::STATUS_LOGGED_OUT;
+        $attendance->last_heartbeat_at = $now;
+        $attendance->total_duration_seconds = (int) ($attendance->active_seconds + $attendance->idle_seconds);
+        $attendance->save();
     }
 
     /**
@@ -372,7 +371,7 @@ class AttendanceService
      */
     public function getSummaryStats(?string $date = null): array
     {
-        $targetDate = $date ?: Carbon::today()->toDateString();
+        $targetDate = $date ?: Carbon::today(self::TIMEZONE)->toDateString();
         $staleThreshold = now()->subSeconds(150);
 
         $todayAttendances = Attendance::where('date', $targetDate)->get();
