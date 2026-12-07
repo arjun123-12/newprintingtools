@@ -272,6 +272,12 @@ class EmployeeAttendanceTest extends TestCase
 
     public function test_admin_attendance_listing_and_summary(): void
     {
+        User::factory()->create([
+            'name' => 'Bob Staff',
+            'role' => User::ROLE_STAFF,
+            'is_active' => true,
+        ]);
+
         Attendance::create([
             'user_id' => $this->staffUser->id,
             'date' => now('Australia/Adelaide')->toDateString(),
@@ -296,5 +302,11 @@ class EmployeeAttendanceTest extends TestCase
             ->getJson('/api/v1/admin/attendances/summary');
         $resSummary->assertStatus(200);
         $this->assertEquals(1, $resSummary->json('data.active_count'));
+        $resSummary->assertJsonCount(2, 'data.staff_statuses')
+            ->assertJsonPath('data.staff_statuses.0.name', 'Alice Staff')
+            ->assertJsonPath('data.staff_statuses.0.status', 'active')
+            ->assertJsonPath('data.staff_statuses.1.name', 'Bob Staff')
+            ->assertJsonPath('data.staff_statuses.1.status', 'not_logged_in')
+            ->assertJsonPath('data.staff_statuses.1.login_at', null);
     }
 }

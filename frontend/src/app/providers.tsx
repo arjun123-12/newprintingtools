@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider } from '@/context/AuthContext';
+import { AttendanceProvider } from '@/context/AttendanceContext';
 import { EnquiryProvider } from '@/context/EnquiryContext';
 
 export function Providers({ children }: { children: React.ReactNode }) {
@@ -32,9 +33,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
-        <EnquiryProvider>
-          {children}
-        </EnquiryProvider>
+        <AttendanceProvider>
+          <EnquiryProvider>{children}</EnquiryProvider>
+        </AttendanceProvider>
       </AuthProvider>
     </QueryClientProvider>
   );

@@ -374,7 +374,24 @@ class AttendanceService
         $targetDate = $date ?: Carbon::today(self::TIMEZONE)->toDateString();
         $staleThreshold = now()->subSeconds(150);
 
-        $todayAttendances = Attendance::where('date', $targetDate)->get();
+        $todayAttendances = Attendance::where('date', $targetDate)->latest('id')->get();
+        $latestSessions = $todayAttendances->unique('user_id')->keyBy('user_id');
+        $staffStatuses = User::where('role', User::ROLE_STAFF)
+            ->where('is_active', true)
+            ->orderBy('name')
+            ->get(['id', 'name', 'email'])
+            ->map(function (User $staff) use ($latestSessions) {
+                $session = $latestSessions->get($staff->id);
+
+                return [
+                    'id' => $staff->id,
+                    'name' => $staff->name,
+                    'email' => $staff->email,
+                    'status' => $session?->effective_status ?? 'not_logged_in',
+                    'login_at' => $session?->login_at,
+                    'logout_at' => $session?->logout_at,
+                ];
+            });
 
         $activeCount = 0;
         $idleCount = 0;
@@ -408,6 +425,7 @@ class AttendanceService
             'disconnected_count' => $disconnectedCount,
             'logged_out_count' => $loggedOutCount,
             'total_working_seconds' => $totalWorkingSeconds,
+            'staff_statuses' => $staffStatuses,
         ];
     }
 }

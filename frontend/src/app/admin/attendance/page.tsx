@@ -40,6 +40,14 @@ interface SummaryStats {
   disconnected_count: number;
   logged_out_count: number;
   total_working_seconds: number;
+  staff_statuses?: {
+    id: number;
+    name: string;
+    email: string;
+    status: AttendanceItem['effective_status'] | 'not_logged_in';
+    login_at: string | null;
+    logout_at: string | null;
+  }[];
 }
 
 interface PaginationMeta {
@@ -380,7 +388,49 @@ export default function AdminAttendancePage() {
         </div>
       </div>
 
-      {/* Main Attendance Table (Exact required fields from requirement 7) */}
+      <section aria-labelledby="staff-attendance-heading" className="rounded-2xl border border-slate-200 bg-white shadow-2xs">
+        <div className="flex flex-wrap items-baseline gap-x-3 px-6 py-4">
+          <h2 id="staff-attendance-heading" className="font-semibold text-slate-900">Staff attendance status</h2>
+          <span className="text-xs text-slate-500">{formatDate(summary?.date ?? (selectedDate || attendanceToday()))}</span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="bg-slate-50 text-xs text-slate-600">
+              <tr>
+                <th scope="col" className="px-6 py-3">Staff member</th>
+                <th scope="col" className="px-4 py-3">Status</th>
+                <th scope="col" className="px-4 py-3">Last login</th>
+                <th scope="col" className="px-4 py-3">Last logout</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {loading || !summary?.staff_statuses?.length ? (
+                <tr>
+                  <td colSpan={4} className="px-6 py-5 text-slate-500">
+                    {loading ? 'Loading staff status…' : summary?.staff_statuses ? 'No active staff accounts.' : 'Staff status could not be loaded.'}
+                  </td>
+                </tr>
+              ) : summary.staff_statuses.map((staff) => (
+                <tr key={staff.id}>
+                  <th scope="row" className="px-6 py-3 text-left font-medium text-slate-900">
+                    {staff.name}
+                    <span className="block text-xs font-normal text-slate-500">{staff.email}</span>
+                  </th>
+                  <td className="whitespace-nowrap px-4 py-3">
+                    {staff.status === 'not_logged_in' ? (
+                      <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600">Not logged in</span>
+                    ) : renderStatusBadge(staff.status)}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3 text-slate-600">{formatTime(staff.login_at)}</td>
+                  <td className="whitespace-nowrap px-4 py-3 text-slate-600">{formatTime(staff.logout_at)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <h2 className="font-semibold text-slate-900">Attendance history</h2>
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">

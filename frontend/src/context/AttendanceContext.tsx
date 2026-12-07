@@ -63,7 +63,9 @@ interface AttendanceContextType {
 const AttendanceContext = createContext<AttendanceContextType | null>(null);
 
 const INACTIVITY_TIMEOUT_MS = 120_000; // 120 seconds (2 minutes)
-const MOUSE_THROTTLE_MS = 5_000; // Throttle mousemove to once every 5 seconds
+const CONTINUOUS_ACTIVITY_INTERVAL_MS = 5_000;
+const CONTINUOUS_ACTIVITY_EVENTS = ['pointermove', 'touchmove', 'scroll'] as const;
+const DIRECT_ACTIVITY_EVENTS = ['pointerdown', 'touchstart', 'click', 'keydown', 'input'] as const;
 const HEARTBEAT_INTERVAL_MS = 15_000;
 const LEADER_RENEWAL_MS = 5_000; // Multi-tab leader election renewal
 const LEADER_KEY = 'employee_attendance_leader';
@@ -91,7 +93,6 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
 
   // Performance-critical refs
   const lastActivityRef = useRef<number>(Date.now());
-  const lastMouseMoveThrottledRef = useRef<number>(0);
   const accumulatedActiveDeltaRef = useRef<number>(0);
   const accumulatedIdleDeltaRef = useRef<number>(0);
   const statusRef = useRef<AttendanceStatus>('logged_out');
@@ -441,7 +442,6 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
     };
     window.addEventListener('storage', onStorageChange);
 
-    // Activity detector (throttled mousemove to 5s, click immediate)
     const registerActivity = (now: number) => {
       // Activity tracking only runs after Clock In!
       if (statusRef.current !== 'active' && statusRef.current !== 'idle') return;
@@ -461,25 +461,31 @@ export function AttendanceProvider({ children }: { children: ReactNode }) {
       }
     };
 
-    const handleMouseMove = () => {
+    const handleContinuousActivity = () => {
       const now = Date.now();
-      if (now - lastMouseMoveThrottledRef.current < MOUSE_THROTTLE_MS) {
+      if (statusRef.current !== 'idle' && now - lastActivityRef.current < CONTINUOUS_ACTIVITY_INTERVAL_MS) {
         return;
       }
-      lastMouseMoveThrottledRef.current = now;
       registerActivity(now);
     };
 
-    const handleClick = () => {
-      registerActivity(Date.now());
-    };
+    const handleDirectActivity = () => registerActivity(Date.now());
+    const activityOptions = { capture: true, passive: true };
 
-    window.addEventListener('mousemove', handleMouseMove, { passive: true });
-    window.addEventListener('click', handleClick, { passive: true });
+    for (const event of CONTINUOUS_ACTIVITY_EVENTS) {
+      window.addEventListener(event, handleContinuousActivity, activityOptions);
+    }
+    for (const event of DIRECT_ACTIVITY_EVENTS) {
+      window.addEventListener(event, handleDirectActivity, activityOptions);
+    }
 
     return () => {
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('click', handleClick);
+      for (const event of CONTINUOUS_ACTIVITY_EVENTS) {
+        window.removeEventListener(event, handleContinuousActivity, true);
+      }
+      for (const event of DIRECT_ACTIVITY_EVENTS) {
+        window.removeEventListener(event, handleDirectActivity, true);
+      }
       window.removeEventListener('storage', onStorageChange);
       if (channel) {
         channel.close();
