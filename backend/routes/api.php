@@ -21,6 +21,7 @@ use App\Http\Controllers\Api\V1\Admin\ClientBriefController as AdminClientBriefC
 use App\Http\Controllers\Api\V1\ClientBriefAuthController;
 use App\Http\Controllers\Api\V1\Payments\PaymentController;
 use App\Http\Controllers\Api\V1\Admin\Staff\StaffController;
+use App\Http\Controllers\Api\V1\Storage\StorageObjectController;
 use Illuminate\Support\Facades\Route;
 /*
 |--------------------------------------------------------------------------
@@ -84,7 +85,30 @@ Route::prefix('designer')->group(function () {
     Route::post('/export/print', [ExportController::class, 'exportPrint']);
     Route::get('/exports/{export}/status', [ExportController::class, 'status']);
     Route::get('/exports/{export}/download', [ExportController::class, 'download']);
+    Route::get('/exports/{export}/download-url', [ExportController::class, 'downloadUrl']);
 });
+
+// Cloudflare R2 Object Storage (public & private buckets + presigned URLs)
+Route::prefix('storage-objects')->middleware('throttle:120,1')->group(function () {
+    Route::post('/presign-upload', [StorageObjectController::class, 'presignUpload']);
+    Route::post('/complete-upload', [StorageObjectController::class, 'completeUpload']);
+    Route::post('/upload', [StorageObjectController::class, 'upload']);
+    Route::get('/{id}', [StorageObjectController::class, 'show'])->whereUuid('id');
+    Route::get('/{id}/presign-download', [StorageObjectController::class, 'presignDownload'])->whereUuid('id');
+    Route::get('/{id}/preview', [StorageObjectController::class, 'preview'])->whereUuid('id');
+    Route::get('/{id}/download', [StorageObjectController::class, 'download'])->whereUuid('id');
+    Route::post('/{id}/replace', [StorageObjectController::class, 'replace'])->whereUuid('id');
+    Route::delete('/{id}', [StorageObjectController::class, 'destroy'])->whereUuid('id');
+});
+
+Route::put('/storage/signed-upload/{object}', [StorageObjectController::class, 'signedLocalUpload'])
+    ->middleware('signed')
+    ->whereUuid('object')
+    ->name('storage.signed-upload');
+
+Route::get('/storage-signed-download', [StorageObjectController::class, 'signedLocalDownload'])
+    ->middleware('signed')
+    ->name('storage.signed-download');
 
 // ==========================================
 // PUBLIC ROUTES
@@ -304,12 +328,17 @@ Route::prefix('artworks')->group(function () {
     Route::post('/presign-upload', [ArtworkController::class, 'presign']);
     Route::post('/verify', [ArtworkController::class, 'verify']);
     Route::get('/{artwork}', [ArtworkController::class, 'show']);
+    Route::get('/{artwork}/download-url', [ArtworkController::class, 'downloadUrl']);
     Route::get('/{artworkId}/public', [ArtworkController::class, 'showPublic']);
     Route::match(['put', 'patch'], '/{artwork}', [ArtworkController::class, 'update']);
     Route::put('/{artwork}/public', [ArtworkController::class, 'update']);
     Route::post('/{artwork}/complete', [ArtworkController::class, 'complete']);
     Route::delete('/{artwork}', [ArtworkController::class, 'destroy']);
 });
+
+// Backwards-compatible singular alias matching frontend API_ENDPOINTS
+Route::post('/artwork/presign-upload', [ArtworkController::class, 'presign']);
+Route::post('/artwork/verify', [ArtworkController::class, 'verify']);
 
 Route::get('/storage/{path}', [
     DesignerController::class,
@@ -891,6 +920,7 @@ Route::middleware(['auth:sanctum', 'admin.access'])
             Route::get('/designers', [App\Http\Controllers\Api\V1\Admin\AdminArtworkController::class, 'designers']);
             Route::get('/{id}', [App\Http\Controllers\Api\V1\Admin\AdminArtworkController::class, 'show']);
             Route::get('/{id}/download', [App\Http\Controllers\Api\V1\Admin\AdminArtworkController::class, 'download']);
+            Route::get('/{id}/presign-download', [App\Http\Controllers\Api\V1\Admin\AdminArtworkController::class, 'presignDownload']);
             Route::post('/{id}/generate-proof', [App\Http\Controllers\Api\V1\Admin\AdminArtworkController::class, 'generateProof']);
             Route::post('/{id}/approve', [App\Http\Controllers\Api\V1\Admin\AdminArtworkController::class, 'approve']);
             Route::post('/{id}/request-changes', [App\Http\Controllers\Api\V1\Admin\AdminArtworkController::class, 'requestChanges']);

@@ -129,6 +129,7 @@ class OfferController extends Controller
             'message' => $data['message'], 'status' => 'sending', 'recipient_count' => $recipients->count(), 'created_by' => $request->user()->id,
         ]);
         $sent = 0; $failed = 0;
+        $isAsyncQueue = config('queue.default', 'sync') !== 'sync';
         foreach ($recipients->chunk(50) as $chunk) {
             foreach ($chunk as $entry) {
                 $person = $entry['model'];
@@ -138,14 +139,21 @@ class OfferController extends Controller
                     'marketing_contact_id' => $entry['kind'] === 'contact' ? $person->id : null, 'email' => $person->email,
                     'unsubscribe_token_hash' => hash('sha256', $token), 'status' => 'queued',
                 ]);
+                $unsubscribeUrl = rtrim(config('app.url'), '/') . '/api/v1/offers/unsubscribe/' . $token;
+                if ($isAsyncQueue) {
+                    \App\Jobs\SendOfferCampaignEmailJob::dispatch($recipient->id, $unsubscribeUrl);
+                    continue;
+                }
                 try {
-                    $unsubscribeUrl = rtrim(config('app.url'), '/') . '/api/v1/offers/unsubscribe/' . $token;
                     Mail::to($person->email)->send(new OfferCampaignMail($campaign->loadMissing('offer'), $unsubscribeUrl));
                     $recipient->update(['status' => 'sent', 'sent_at' => now()]); $sent++;
                 } catch (\Throwable $e) {
                     report($e); $recipient->update(['status' => 'failed', 'error' => Str::limit($e->getMessage(), 1000)]); $failed++;
                 }
             }
+        }
+        if ($isAsyncQueue) {
+            return response()->json(['success' => true, 'data' => $campaign->fresh(), 'message' => "Campaign queued for {$recipients->count()} recipients."]);
         }
         $campaign->update(['status' => $failed === $recipients->count() ? 'failed' : 'sent', 'sent_count' => $sent, 'failed_count' => $failed, 'sent_at' => now()]);
         return response()->json(['success' => true, 'data' => $campaign->fresh(), 'message' => "Campaign complete: {$sent} sent, {$failed} failed."]);

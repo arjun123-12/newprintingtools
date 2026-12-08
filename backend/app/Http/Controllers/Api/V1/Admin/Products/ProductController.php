@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\V1\Admin\Products\ProductService;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\Products\StoreProductRequest;
 use App\Http\Resources\Admin\Products\ProductResource;
+use App\Services\Cache\AppCacheService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -95,6 +96,44 @@ class ProductController extends Controller
     
     public function index(Request $request, bool $publicCatalog = false): JsonResponse
     {
+        $isPublicRequest = $publicCatalog && !$request->user('sanctum');
+
+        if ($isPublicRequest) {
+            $cacheKey = 'catalog:index:' . json_encode([
+                'summary' => $request->boolean('summary'),
+                'category' => (string) $request->input('category', ''),
+            ]);
+
+            $data = app(AppCacheService::class)->remember(
+                AppCacheService::NS_PRODUCTS,
+                $cacheKey,
+                300,
+                function () use ($request) {
+                    $relations = $request->boolean('summary')
+                        ? ['category', 'categories', 'images', 'pricingMatrices']
+                        : ['category', 'categories', 'images', 'sides.printAreas', 'attributes.values', 'pricingMatrices'];
+                    $query = Product::with($relations)->where('is_active', true);
+
+                    if ($request->filled('category')) {
+                        $cat = (string) $request->input('category');
+                        $query->where(function ($q) use ($cat) {
+                            $q->where('category_id', $cat)
+                                ->orWhereHas('category', fn ($cq) => $cq->where('slug', $cat)->orWhere('id', $cat))
+                                ->orWhereHas('categories', fn ($cq) => $cq->where('slug', $cat)->orWhere('categories.id', $cat));
+                        });
+                    }
+
+                    $products = $query->orderByDesc('created_at')->get();
+                    return ProductResource::collection($products)->resolve();
+                }
+            );
+
+            return response()->json([
+                'success' => true,
+                'data' => $data,
+            ])->header('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+        }
+
         $relations = $request->boolean('summary')
             ? ['category', 'categories', 'images', 'pricingMatrices']
             : ['category', 'categories', 'images', 'sides.printAreas', 'attributes.values', 'pricingMatrices'];
@@ -120,22 +159,37 @@ class ProductController extends Controller
 
         $products = $query->get();
 
-        $response = response()->json([
+        return response()->json([
             'success' => true,
             'data' => ProductResource::collection($products),
-        ]);
-
-        // The public catalog is the same for every visitor; keep it briefly in
-        // browser/CDN caches. Admin and archived catalog responses stay private.
-        if (!$publicCatalog || $request->user()) {
-            return $response->header('Cache-Control', 'private, no-store');
-        }
-
-        return $response->header('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+        ])->header('Cache-Control', 'private, no-store');
     }
 
-    public function show(string $id, bool $publicCatalog = false): JsonResponse
+    public function show(Request $request, string $id, bool $publicCatalog = false): JsonResponse
     {
+        $isPublicRequest = $publicCatalog && !$request->user('sanctum');
+
+        if ($isPublicRequest) {
+            $data = app(AppCacheService::class)->remember(
+                AppCacheService::NS_PRODUCTS,
+                "catalog:show:{$id}",
+                300,
+                function () use ($id) {
+                    $product = Product::with(['category', 'categories', 'images', 'sides.printAreas', 'attributes.values', 'pricingMatrices'])
+                        ->where('is_active', true)
+                        ->where(fn ($query) => $query->where('id', $id)->orWhere('slug', $id))
+                        ->firstOrFail();
+
+                    return (new ProductResource($product))->resolve();
+                }
+            );
+
+            return response()->json([
+                'success' => true,
+                'data' => $data,
+            ])->header('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+        }
+
         $product = Product::with(['category', 'categories', 'images', 'sides.printAreas', 'attributes.values', 'pricingMatrices'])
             ->when($publicCatalog, fn ($query) => $query->where('is_active', true))
             ->where(fn ($query) => $query->where('id', $id)->orWhere('slug', $id))
@@ -144,7 +198,7 @@ class ProductController extends Controller
         return response()->json([
             'success' => true,
             'data' => new ProductResource($product),
-        ]);
+        ])->header('Cache-Control', 'private, no-store');
     }
 
     public function update(
@@ -547,15 +601,18 @@ class ProductController extends Controller
                 ->delete();
         }
 
-        // 7. Delete local image files owned specifically by this product from storage
+        // 7. Delete image files owned specifically by this product from R2 / local storage
+        $objectStorage = app(\App\Services\Storage\ObjectStorageService::class);
         $productImages = $product->images;
         foreach ($productImages as $image) {
+            if (!empty($image->storage_path)) {
+                $objectStorage->deleteByDiskAndKey($image->storage_disk, $image->storage_path);
+                continue;
+            }
             if (!empty($image->url) && str_contains($image->url, '/storage/products/')) {
                 $path = str_replace(Storage::disk('public')->url(''), '', $image->url);
                 $path = ltrim($path, '/');
-                if (Storage::disk('public')->exists($path)) {
-                    Storage::disk('public')->delete($path);
-                }
+                $objectStorage->deleteByDiskAndKey('public', $path);
             }
         }
 

@@ -7,6 +7,7 @@ use App\Models\Artwork;
 use App\Models\DesignTemplate;
 use App\Services\Artwork\ArtworkStorageService;
 use App\Services\Artwork\ArtworkValidationService;
+use App\Services\Storage\ObjectStorageService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -228,9 +229,11 @@ class ArtworkController extends Controller
                 'thumbnail_url' => $thumbnailUrl,
                 'customer_notes' => $validated['customer_notes'] ?? null,
 
-                'storage_disk' => config('filesystems.default', 'public'),
+                'storage_disk' => app(ObjectStorageService::class)->privateDisk(),
             ]);
         });
+
+        $this->persistDesignSnapshot($artwork);
 
         $artwork->load(['product:id,name,slug', 'template:id,name,thumbnail_url']);
 
@@ -382,9 +385,11 @@ class ArtworkController extends Controller
                 'thumbnail_url' => $thumbnailUrl,
                 'customer_notes' => $validated['customer_notes'] ?? null,
 
-                'storage_disk' => config('filesystems.default', 'public'),
+                'storage_disk' => app(ObjectStorageService::class)->privateDisk(),
             ]);
         });
+
+        $this->persistDesignSnapshot($artwork);
 
         $artwork->load(['product:id,name,slug', 'template:id,name,thumbnail_url']);
 
@@ -517,6 +522,10 @@ class ArtworkController extends Controller
             $artwork->update($validated);
         });
 
+        if (array_key_exists('canvas_json', $validated)) {
+            $this->persistDesignSnapshot($artwork->fresh());
+        }
+
         $artwork->refresh();
         $artwork->load([
             'product',
@@ -560,11 +569,58 @@ class ArtworkController extends Controller
     ): JsonResponse {
         $this->ensureOwner($request, $artwork);
 
+        if (!empty($artwork->storage_path)) {
+            app(ObjectStorageService::class)->deleteByDiskAndKey($artwork->storage_disk, $artwork->storage_path);
+        }
+
         $artwork->delete();
 
         return response()->json([
             'success' => true,
             'message' => 'Artwork draft deleted successfully.',
+        ]);
+    }
+
+    /**
+     * Generate a short-lived presigned download URL for an owned artwork or saved Fabric design.
+     */
+    public function downloadUrl(Request $request, Artwork $artwork): JsonResponse
+    {
+        $this->ensureOwner($request, $artwork);
+
+        $objectStorage = app(ObjectStorageService::class);
+        if (empty($artwork->storage_path) && $artwork->source_type === 'designer') {
+            $this->persistDesignSnapshot($artwork);
+            $artwork->refresh();
+        }
+
+        if (empty($artwork->storage_path)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'No downloadable file is attached to this artwork.',
+            ], 404);
+        }
+
+        $disk = $objectStorage->resolveReadableDisk($artwork->storage_disk, $artwork->storage_path) ?: $artwork->storage_disk;
+        $ttl = (int) config('filesystems.r2_options.presign_download_ttl_minutes', 15);
+        $fileName = $artwork->file_name ?: (($artwork->name ?: 'design') . '.json');
+
+        $url = $objectStorage->presignedDownloadUrl(
+            disk: $disk,
+            key: $artwork->storage_path,
+            downloadFilename: $fileName,
+            ttlMinutes: $ttl,
+            inline: $request->query('disposition', 'attachment') === 'inline'
+        );
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'artwork_id' => $artwork->id,
+                'url' => $url,
+                'expires_in_minutes' => $ttl,
+                'file_name' => $fileName,
+            ],
         ]);
     }
 
@@ -583,13 +639,34 @@ class ArtworkController extends Controller
             'mime_type' => [
                 'required',
                 'string',
-                'max:100',
+                'max:150',
+            ],
+
+            'size_bytes' => [
+                'nullable',
+                'integer',
+                'min:1',
+            ],
+
+            'category' => [
+                'nullable',
+                'string',
+                'in:customer_artwork,psd_file,canvas_image,order_attachment,print_ready',
             ],
         ]);
 
+        $user = $this->resolveUser($request);
+        $sessionId = $request->header('X-Session-ID')
+            ?? $request->input('session_id')
+            ?? ($request->hasSession() ? $request->session()->getId() : null);
+
         $result = $this->storageService->generatePresignedUploadUrl(
-            $validated['file_name'],
-            $validated['mime_type']
+            fileName: $validated['file_name'],
+            mimeType: $validated['mime_type'],
+            sizeBytes: $validated['size_bytes'] ?? null,
+            userId: $user?->id,
+            sessionId: is_string($sessionId) ? $sessionId : null,
+            category: $validated['category'] ?? ObjectStorageService::CATEGORY_CUSTOMER_ARTWORK
         );
 
         return response()->json([
@@ -790,10 +867,22 @@ class ArtworkController extends Controller
         }
 
         $path = 'artworks/thumb_' . Str::uuid() . '.' . $extension;
+        $mimeType = match ($extension) {
+            'jpg' => 'image/jpeg',
+            'webp' => 'image/webp',
+            'svg' => 'image/svg+xml',
+            default => 'image/png',
+        };
 
-        $stored = Storage::disk('public')->put($path, $binary);
-
-        if (!$stored) {
+        try {
+            $stored = app(ObjectStorageService::class)->putContents(
+                contents: $binary,
+                category: ObjectStorageService::CATEGORY_TEMPLATE,
+                key: $path,
+                mimeType: $mimeType,
+                originalName: basename($path)
+            );
+        } catch (\Throwable) {
             throw ValidationException::withMessages([
                 'thumbnail_url' => [
                     'The thumbnail could not be stored.',
@@ -801,6 +890,67 @@ class ArtworkController extends Controller
             ]);
         }
 
-        return url('/api/v1/storage/' . $path);
+        return $stored->public_url ?: url('/api/v1/storage/' . $path);
+    }
+
+    /**
+     * Persist a private Fabric.js design snapshot JSON in Cloudflare R2 private storage.
+     */
+    private function persistDesignSnapshot(Artwork $artwork): void
+    {
+        if ($artwork->source_type !== 'designer' || empty($artwork->canvas_json)) {
+            return;
+        }
+
+        try {
+            $objectStorage = app(ObjectStorageService::class);
+            $payload = json_encode([
+                'id' => $artwork->id,
+                'name' => $artwork->name,
+                'product_id' => $artwork->product_id,
+                'template_id' => $artwork->template_id,
+                'document_settings' => $artwork->document_settings,
+                'canvas_json' => $artwork->canvas_json,
+                'saved_at' => now()->toIso8601String(),
+            ], JSON_UNESCAPED_SLASHES);
+
+            if ($payload === false) {
+                return;
+            }
+
+            $key = $artwork->storage_path ?: sprintf(
+                'saved-designs/%s/%s/%s.json',
+                $artwork->user_id ? 'user-' . $artwork->user_id : ('session-' . preg_replace('/[^A-Za-z0-9_-]/', '', (string) $artwork->session_id)),
+                date('Y/m'),
+                $artwork->id
+            );
+
+            $stored = $objectStorage->putContents(
+                contents: $payload,
+                category: ObjectStorageService::CATEGORY_SAVED_DESIGN,
+                key: $key,
+                mimeType: 'application/json',
+                originalName: ($artwork->name ?: 'design') . '.json',
+                context: [
+                    'user_id' => $artwork->user_id,
+                    'session_id' => $artwork->session_id,
+                    'owner_type' => Artwork::class,
+                    'owner_id' => $artwork->id,
+                ]
+            );
+
+            $artwork->updateQuietly([
+                'storage_disk' => $stored->disk,
+                'storage_path' => $stored->object_key,
+                'file_name' => $artwork->file_name ?: (($artwork->name ?: 'design') . '.json'),
+                'file_size_bytes' => $stored->size_bytes,
+                'mime_type' => 'application/json',
+            ]);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Failed to snapshot saved design JSON to R2.', [
+                'artwork_id' => $artwork->id,
+                'message' => $e->getMessage(),
+            ]);
+        }
     }
 }

@@ -1,12 +1,19 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import { usePathname } from 'next/navigation';
-import Header from '@/components/customer/Header';
-import Footer from '@/components/customer/Footer';
-import { EnquiryModal } from '@/components/enquiry/EnquiryModal';
-import { EnquiryFloatingTrigger } from '@/components/enquiry/EnquiryFloatingTrigger';
-import { AiSupportChatWidget } from '@/components/chat/AiSupportChatWidget';
 import { CustomerEnquiryInterceptor } from '@/components/enquiry/CustomerEnquiryInterceptor';
+
+const Header = dynamic(() => import('@/components/customer/Header'));
+const Footer = dynamic(() => import('@/components/customer/Footer'));
+const EnquiryModal = dynamic(
+  () => import('@/components/enquiry/EnquiryModal').then((m) => m.EnquiryModal),
+  { ssr: false }
+);
+const AiSupportChatWidget = dynamic(
+  () => import('@/components/chat/AiSupportChatWidget').then((m) => m.AiSupportChatWidget),
+  { ssr: false }
+);
 
 export function ConditionalShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();

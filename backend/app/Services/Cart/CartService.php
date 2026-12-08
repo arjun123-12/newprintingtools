@@ -84,7 +84,7 @@ class CartService
      */
     public function formatCart(Cart $cart): array
     {
-        $cart->load([
+        $cart->loadMissing([
             'items' => fn ($q) => $q->latest('updated_at'),
             'items.product:id,name,slug,min_quantity,printing_pricing',
             'items.artwork:id,name,thumbnail_url,width_px,height_px,dpi,unit,document_settings,design_template_id',
@@ -145,7 +145,7 @@ class CartService
         $artworkId = $data['artwork_id'] ?? null;
 
         // Verify product exists
-        $product = Product::findOrFail($productId);
+        $product = Product::with(['attributes.values', 'pricingMatrices'])->findOrFail($productId);
         if (!$product->isAvailableForOrder()) {
             throw ValidationException::withMessages([
                 'product_id' => ["The product '{$product->name}' is currently unavailable for order."],
@@ -165,9 +165,10 @@ class CartService
             }
         }
 
-        // Calculate price using existing pricing matrix engine
+        // Calculate price using existing pricing matrix engine without refetching Product
         $priceData = $this->pricingCalculator->calculate([
             'product_id' => $productId,
+            'product' => $product,
             'quantity' => $quantity,
             'selected_options' => $selectedOptions,
         ]);

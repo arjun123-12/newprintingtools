@@ -70,6 +70,16 @@ function isSupportedFile(file: File): boolean {
  * so the original high-resolution file remains permanently available for export.
  */
 async function uploadOriginalArtworkFile(file: File): Promise<string> {
+  try {
+    const { uploadFileViaPresignedR2 } = await import('@/utils/presignedUpload');
+    const uploaded = await uploadFileViaPresignedR2(file, 'customer_artwork');
+    if (uploaded?.url) {
+      return uploaded.url;
+    }
+  } catch (presignErr) {
+    console.warn('Direct presigned R2 upload unavailable, falling back to API upload:', presignErr);
+  }
+
   const formData = new FormData();
   formData.append('image', file);
   formData.append('source_provider', 'designer-upload');

@@ -122,8 +122,17 @@ class WebDevelopmentProjectController extends Controller
     {
         $request->validate(['file' => ['required', 'file', 'max:20480', 'mimes:pdf,png,jpg,jpeg,webp,svg,zip,txt,doc,docx']]);
         $file = $request->file('file');
-        $path = $file->store('web-projects/' . $project->id, 'public');
-        $row = $project->files()->create(['uploaded_by' => $userId, 'original_name' => $file->getClientOriginalName(), 'file_path' => $path, 'mime_type' => $file->getMimeType(), 'size_bytes' => $file->getSize()]);
+        $stored = app(\App\Services\Storage\ObjectStorageService::class)->putUploadedFile(
+            file: $file,
+            category: \App\Services\Storage\ObjectStorageService::CATEGORY_WEB_PROJECT,
+            context: [
+                'user_id' => $userId,
+                'owner_type' => Project::class,
+                'owner_id' => (string) $project->id,
+                'scope' => (string) $project->id,
+            ]
+        );
+        $row = $project->files()->create(['uploaded_by' => $userId, 'original_name' => $file->getClientOriginalName(), 'file_path' => $stored->object_key, 'mime_type' => $file->getMimeType(), 'size_bytes' => $file->getSize()]);
         return response()->json(['success' => true, 'data' => ['id' => $row->id]], 201);
     }
 
@@ -133,7 +142,14 @@ class WebDevelopmentProjectController extends Controller
         unset($data['token']);
         if ($admin) $data['token'] = $project->token;
         $data['messages'] = $project->messages->map(fn ($m) => ['id' => $m->id, 'author_type' => $m->author_type, 'author_name' => $m->author?->name ?? ($m->author_type === 'customer' ? $project->client_name : 'Team'), 'message' => $m->message, 'created_at' => $m->created_at]);
-        $data['files'] = $project->files->map(fn ($f) => ['id' => $f->id, 'name' => $f->original_name, 'url' => url('/storage/' . $f->file_path), 'mime_type' => $f->mime_type, 'size_bytes' => $f->size_bytes]);
+        $storage = app(\App\Services\Storage\ObjectStorageService::class);
+        $data['files'] = $project->files->map(function ($f) use ($storage) {
+            $disk = $storage->resolveReadableDisk(null, $f->file_path);
+            $url = $disk && $storage->isR2Disk($disk)
+                ? $storage->presignedDownloadUrl($disk, $f->file_path, $f->original_name, 15, true)
+                : url('/storage/' . $f->file_path);
+            return ['id' => $f->id, 'name' => $f->original_name, 'url' => $url, 'mime_type' => $f->mime_type, 'size_bytes' => $f->size_bytes];
+        });
         if (!$admin) unset($data['admin_notes']);
         return $data;
     }

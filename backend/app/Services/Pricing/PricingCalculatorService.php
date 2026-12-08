@@ -3,6 +3,7 @@
 namespace App\Services\Pricing;
 
 use App\Models\Product;
+use App\Services\Cache\AppCacheService;
 use InvalidArgumentException;
 
 class PricingCalculatorService
@@ -28,7 +29,12 @@ class PricingCalculatorService
             $selectedOptions = $dataOrProduct['selected_options'] ?? [];
             $product = isset($dataOrProduct['product']) && $dataOrProduct['product'] instanceof Product
                 ? $dataOrProduct['product']
-                : ($productId ? Product::with(['attributes.values', 'pricingMatrices'])->find($productId) : null);
+                : ($productId ? app(AppCacheService::class)->remember(
+                    AppCacheService::NS_PRICING,
+                    "product:{$productId}",
+                    300,
+                    fn () => Product::with(['attributes.values', 'pricingMatrices'])->find($productId)
+                ) : null);
         }
 
         // 1. Determine baseline unit price or fixed-total printing configuration price

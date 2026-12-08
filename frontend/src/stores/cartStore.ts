@@ -40,14 +40,9 @@ export const useCartStore = create<CartState>((set) => ({
   },
 }));
 
-// Auto-sync with window events
+// Auto-sync when cart mutations fire (avoid eager GET /cart on admin/editor module load)
 if (typeof window !== 'undefined') {
   window.addEventListener('cart-updated', () => {
     void useCartStore.getState().fetchCart();
   });
-
-  // Initial load
-  setTimeout(() => {
-    void useCartStore.getState().fetchCart();
-  }, 100);
 }

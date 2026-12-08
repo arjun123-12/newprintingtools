@@ -10,6 +10,7 @@ use App\Models\ArtworkVersion;
 use App\Models\StaffAuditLog;
 use App\Models\User;
 use App\Services\Artwork\ArtworkValidationService;
+use App\Services\Storage\ObjectStorageService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -99,22 +100,27 @@ class AdminArtworkController extends Controller
             return $this->sanitizeArtworkForUser($artwork, $isDesigner);
         });
 
-        // Compute Queue Metric Counters
-        $baseStatsQuery = Artwork::query();
-        if ($isDesigner) {
-            $baseStatsQuery->where('assigned_designer_id', $user->id);
-        }
+        // Compute Queue Metric Counters in a single aggregate SQL query
+        $agg = Artwork::query()
+            ->when($isDesigner, fn ($q) => $q->where('assigned_designer_id', $user->id))
+            ->selectRaw(
+                "COUNT(*) as total, " .
+                "SUM(CASE WHEN review_status = 'pending_review' THEN 1 ELSE 0 END) as pending_review, " .
+                "SUM(CASE WHEN review_status = 'changes_requested' THEN 1 ELSE 0 END) as changes_requested, " .
+                "SUM(CASE WHEN review_status = 'approved' THEN 1 ELSE 0 END) as approved, " .
+                "SUM(CASE WHEN status IN (?, ?) THEN 1 ELSE 0 END) as preflight_issues, " .
+                "SUM(CASE WHEN assigned_designer_id IS NULL THEN 1 ELSE 0 END) as unassigned",
+                [ArtworkStatus::PREFLIGHT_WARNING->value, ArtworkStatus::PREFLIGHT_FAILED->value]
+            )
+            ->first();
 
         $stats = [
-            'total' => (clone $baseStatsQuery)->count(),
-            'pending_review' => (clone $baseStatsQuery)->where('review_status', 'pending_review')->count(),
-            'changes_requested' => (clone $baseStatsQuery)->where('review_status', 'changes_requested')->count(),
-            'approved' => (clone $baseStatsQuery)->where('review_status', 'approved')->count(),
-            'preflight_issues' => (clone $baseStatsQuery)->whereIn('status', [
-                ArtworkStatus::PREFLIGHT_WARNING->value,
-                ArtworkStatus::PREFLIGHT_FAILED->value,
-            ])->count(),
-            'unassigned' => $isDesigner ? 0 : Artwork::query()->whereNull('assigned_designer_id')->count(),
+            'total' => (int) ($agg->total ?? 0),
+            'pending_review' => (int) ($agg->pending_review ?? 0),
+            'changes_requested' => (int) ($agg->changes_requested ?? 0),
+            'approved' => (int) ($agg->approved ?? 0),
+            'preflight_issues' => (int) ($agg->preflight_issues ?? 0),
+            'unassigned' => $isDesigner ? 0 : (int) ($agg->unassigned ?? 0),
         ];
 
         return response()->json([
@@ -151,8 +157,10 @@ class AdminArtworkController extends Controller
             ], 403);
         }
 
-        // Run live preflight inspection if not already inspected or if fresh
-        $preflight = $this->validationService->inspectArtwork($artwork);
+        // Reuse stored preflight results unless explicitly refreshed or absent (avoids repeated 100MB R2 downloads)
+        $preflight = ($request->boolean('refresh_preflight') || empty($artwork->preflight_results))
+            ? $this->validationService->inspectArtwork($artwork)
+            : $artwork->preflight_results;
 
         $sanitized = $this->sanitizeArtworkForUser($artwork, $isDesigner);
 
@@ -194,11 +202,13 @@ class AdminArtworkController extends Controller
             ]);
         }
 
+        $objectStorage = app(ObjectStorageService::class);
         $disk = $artwork->storage_disk ?: 'public';
         $path = $artwork->storage_path;
+        $readableDisk = !empty($path) ? $objectStorage->resolveReadableDisk($disk, $path) : null;
 
-        if (empty($path) || !Storage::disk($disk)->exists($path)) {
-            // Check public path fallback
+        if (empty($path) || !$readableDisk) {
+            // Check legacy public path fallback
             if (!empty($path) && file_exists(public_path($path))) {
                 return response()->download(public_path($path), $artwork->file_name ?: basename($path));
             }
@@ -210,7 +220,63 @@ class AdminArtworkController extends Controller
         }
 
         $downloadName = $artwork->file_name ?: basename($path);
-        return Storage::disk($disk)->download($path, $downloadName);
+        $mimeType = $artwork->mime_type ?: 'application/octet-stream';
+
+        return $objectStorage->streamResponse(
+            disk: $readableDisk,
+            key: $path,
+            mimeType: $mimeType,
+            downloadFilename: $downloadName,
+            inline: false,
+            cors: false
+        );
+    }
+
+    /**
+     * Return a short-lived presigned URL for an admin/assigned designer to preview or download artwork.
+     */
+    public function presignDownload(Request $request, string $id): JsonResponse
+    {
+        $user = $request->user();
+        $isDesigner = $user->isRestrictedDesigner();
+        $artwork = Artwork::findOrFail($id);
+
+        if ($isDesigner && (int) $artwork->assigned_designer_id !== (int) $user->id) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Access denied to download this artwork file.',
+            ], 403);
+        }
+
+        $objectStorage = app(ObjectStorageService::class);
+        $path = $artwork->storage_path;
+        $readableDisk = !empty($path) ? $objectStorage->resolveReadableDisk($artwork->storage_disk, $path) : null;
+
+        if (empty($path) || !$readableDisk) {
+            return response()->json([
+                'success' => false,
+                'message' => 'The requested artwork file was not found in storage.',
+            ], 404);
+        }
+
+        $ttl = (int) config('filesystems.r2_options.presign_download_ttl_minutes', 15);
+        $url = $objectStorage->presignedDownloadUrl(
+            disk: $readableDisk,
+            key: $path,
+            downloadFilename: $artwork->file_name ?: basename($path),
+            ttlMinutes: $ttl,
+            inline: $request->query('disposition', 'attachment') === 'inline'
+        );
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'artwork_id' => $artwork->id,
+                'url' => $url,
+                'expires_in_minutes' => $ttl,
+                'file_name' => $artwork->file_name ?: basename($path),
+            ],
+        ]);
     }
 
     /**
@@ -497,7 +563,22 @@ class AdminArtworkController extends Controller
         $mimeType = $uploadedFile->getMimeType();
         $fileSize = $uploadedFile->getSize();
 
-        $storagePath = $uploadedFile->store('artworks/versions/' . Str::uuid(), 'public');
+        $objectStorage = app(ObjectStorageService::class);
+        $stored = $objectStorage->putUploadedFile(
+            file: $uploadedFile,
+            category: ObjectStorageService::CATEGORY_CUSTOMER_ARTWORK,
+            context: [
+                'user_id' => $artwork->user_id ?: $user->id,
+                'owner_type' => Artwork::class,
+                'owner_id' => $artwork->id,
+                'scope' => 'versions/' . $artwork->id,
+            ]
+        );
+        $storageDisk = $stored->disk;
+        $storagePath = $stored->object_key;
+        $previewUrl = $objectStorage->isR2Disk($storageDisk)
+            ? $objectStorage->presignedDownloadUrl($storageDisk, $storagePath, $fileName, 15, true)
+            : url('/api/v1/storage/' . $storagePath);
 
         $newVersionNumber = $artwork->current_version + 1;
 
@@ -507,9 +588,9 @@ class AdminArtworkController extends Controller
             'file_name' => $fileName,
             'file_size_bytes' => $fileSize,
             'mime_type' => $mimeType,
-            'storage_disk' => 'public',
+            'storage_disk' => $storageDisk,
             'storage_path' => $storagePath,
-            'thumbnail_url' => url('/api/v1/storage/' . $storagePath),
+            'thumbnail_url' => $previewUrl,
             'uploaded_by' => $user->id,
             'change_summary' => $validated['change_summary'] ?? 'Uploaded revised print asset.',
             'is_approved' => false,
@@ -519,9 +600,9 @@ class AdminArtworkController extends Controller
             'file_name' => $fileName,
             'file_size_bytes' => $fileSize,
             'mime_type' => $mimeType,
-            'storage_disk' => 'public',
+            'storage_disk' => $storageDisk,
             'storage_path' => $storagePath,
-            'thumbnail_url' => url('/api/v1/storage/' . $storagePath),
+            'thumbnail_url' => $previewUrl,
             'current_version' => $newVersionNumber,
             'review_status' => 'pending_review',
         ]);
@@ -593,6 +674,7 @@ class AdminArtworkController extends Controller
      */
     protected function logStaffAudit(User $actor, Artwork $artwork, string $action, array $metadata = []): void
     {
+        $artwork->loadMissing(['user:id,name,email', 'order:id,order_number']);
         StaffAuditLog::create([
             'actor_id' => $actor->id,
             'actor_name' => $actor->name,

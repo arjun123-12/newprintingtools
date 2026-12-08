@@ -411,11 +411,24 @@ class CustomerQuoteService
         if (!$quote || !$quote->order || $quote->status !== 'converted') {
             throw ValidationException::withMessages(['quote' => ['Accept the quote before uploading artwork.']]);
         }
+        $objectStorage = app(\App\Services\Storage\ObjectStorageService::class);
         foreach ($files as $file) {
             if (!$file instanceof UploadedFile) continue;
-            $path = $file->store('orders/' . $quote->order->order_number . '/customer-artwork', 'public');
-            if (!$path) throw ValidationException::withMessages(['files' => ['A file could not be saved. Please try again.']]);
-            $url = app()->environment('local') ? Storage::disk('public')->url($path) : ManualOrderService::formatLivePublicStorageUrl($path);
+            $stored = $objectStorage->putUploadedFile(
+                file: $file,
+                category: \App\Services\Storage\ObjectStorageService::CATEGORY_ORDER_ATTACHMENT,
+                context: [
+                    'user_id' => $quote->order->user_id,
+                    'owner_type' => Order::class,
+                    'owner_id' => (string) $quote->order->id,
+                    'scope' => $quote->order->order_number . '/customer-artwork',
+                ]
+            );
+            $path = $stored->object_key;
+            $disk = $stored->disk;
+            $url = $objectStorage->isR2Disk($disk)
+                ? $objectStorage->presignedDownloadUrl($disk, $path, $file->getClientOriginalName(), 15, true)
+                : (app()->environment('local') ? Storage::disk('public')->url($path) : ManualOrderService::formatLivePublicStorageUrl($path));
             $quote->order->artworks()->create([
                 'user_id' => $quote->order->user_id,
                 'name' => pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME),
@@ -424,7 +437,7 @@ class CustomerQuoteService
                 'file_name' => $file->getClientOriginalName(),
                 'file_size_bytes' => $file->getSize(),
                 'mime_type' => $file->getMimeType() ?: 'application/octet-stream',
-                'storage_disk' => 'public',
+                'storage_disk' => $disk,
                 'storage_path' => $path,
                 'public_url' => $url,
                 'customer_notes' => 'Uploaded by customer through accepted quote ' . $quote->quote_number,

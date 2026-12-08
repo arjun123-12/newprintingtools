@@ -537,10 +537,12 @@ class CustomerOrderReviewController extends Controller
             return null;
         }
 
-        $successfulPayment = $order->payments()
-            ->where('status', 'succeeded')
-            ->oldest('created_at')
-            ->first();
+        $successfulPayment = $order->relationLoaded('payments')
+            ? $order->payments->where('status', 'succeeded')->sortBy('created_at')->first()
+            : $order->payments()
+                ->where('status', 'succeeded')
+                ->oldest('created_at')
+                ->first();
 
         if (! $successfulPayment) {
             return null;

@@ -18,6 +18,7 @@ class DesignAsset extends Model
         'slug',
         'asset_type',
         'file_path',
+        'storage_disk',
         'file_url',
         'thumbnail_path',
         'thumbnail_url',
@@ -69,7 +70,10 @@ class DesignAsset extends Model
         }
 
         if (!empty($this->file_path)) {
-            return Storage::disk('public')->url($this->file_path);
+            return app(\App\Services\Storage\ObjectStorageService::class)->publicUrl(
+                $this->storage_disk ?: 'public',
+                $this->file_path
+            );
         }
 
         return null;
@@ -82,7 +86,8 @@ class DesignAsset extends Model
         }
 
         if (!empty($this->thumbnail_path)) {
-            return Storage::disk('public')->url(
+            return app(\App\Services\Storage\ObjectStorageService::class)->publicUrl(
+                $this->storage_disk ?: 'public',
                 $this->thumbnail_path
             );
         }

@@ -13,6 +13,7 @@ use App\Models\CustomerRewardLedger;
 use App\Services\Rewards\SpinRewardService;
 use App\Services\Order\ManualOrderService;
 use App\Services\Notification\OrderNotificationService;
+use App\Services\Storage\ObjectStorageService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -513,42 +514,27 @@ class ClientBriefController extends Controller
                 'expires_at' => now()->addDays(90),
             ]);
 
+            $objectStorage = app(ObjectStorageService::class);
+            $storedObjects = [];
             foreach (
                 $request->file(
                     'files',
                     []
                 ) as $file
             ) {
-                $extension =
-                    strtolower(
-                        $file
-                            ->getClientOriginalExtension()
-                    );
+                $stored = $objectStorage->putUploadedFile(
+                    file: $file,
+                    category: ObjectStorageService::CATEGORY_CLIENT_BRIEF,
+                    context: [
+                        'user_id' => $request->user()?->id,
+                        'owner_type' => ClientBrief::class,
+                        'owner_id' => (string) $brief->id,
+                        'scope' => $brief->uuid,
+                    ]
+                );
 
-                $filename =
-                    Str::uuid() .
-                    (
-                        $extension
-                            ? '.' .
-                                $extension
-                            : ''
-                    );
-
-                $path =
-                    $file->storeAs(
-                        'client-briefs/' .
-                            $brief->uuid,
-                        $filename,
-                        'public'
-                    );
-
-                if (!$path) {
-                    throw new \RuntimeException(
-                        'Failed to store uploaded file.'
-                    );
-                }
-
-                $storedFiles[] = $path;
+                $storedFiles[] = $stored->object_key;
+                $storedObjects[] = $stored;
 
                 ClientBriefFile::create([
                     'client_brief_id' =>
@@ -562,7 +548,10 @@ class ClientBriefController extends Controller
                             ->getClientOriginalName(),
 
                     'file_path' =>
-                        $path,
+                        $stored->object_key,
+
+                    'storage_disk' =>
+                        $stored->disk,
 
                     'mime_type' =>
                         $file
@@ -611,10 +600,9 @@ class ClientBriefController extends Controller
             DB::rollBack();
 
             foreach (
-                $storedFiles as $path
+                $storedObjects ?? [] as $obj
             ) {
-                Storage::disk('public')
-                    ->delete($path);
+                $objectStorage->deleteObject($obj);
             }
 
             report($exception);
@@ -643,12 +631,24 @@ class ClientBriefController extends Controller
             'image' => ['nullable', 'image', 'max:10240', 'required_without:message'],
         ]);
         $image = $request->file('image');
-        $path = $image?->store('client-briefs/' . $brief->uuid . '/chat', 'public');
-        if ($image && !$path) return response()->json(['success' => false, 'message' => 'Could not store the chat image.'], 500);
+        $stored = $image
+            ? app(ObjectStorageService::class)->putUploadedFile(
+                file: $image,
+                category: ObjectStorageService::CATEGORY_CLIENT_BRIEF,
+                context: [
+                    'user_id' => $request->user()?->id,
+                    'owner_type' => ClientBrief::class,
+                    'owner_id' => (string) $brief->id,
+                    'scope' => $brief->uuid . '/chat',
+                ]
+            )
+            : null;
+        $path = $stored?->object_key;
         $message = trim((string) ($data['message'] ?? ''));
         $brief->messages()->create([
             'author' => 'customer', 'message' => $message,
             'attachment_path' => $path,
+            'attachment_disk' => $stored?->disk,
             'attachment_name' => $image?->getClientOriginalName(),
             'attachment_mime_type' => $image?->getMimeType(),
         ]);

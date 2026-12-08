@@ -10,6 +10,8 @@ class ProductImage extends Model
     protected $fillable = [
         'product_id',
         'url',
+        'storage_disk',
+        'storage_path',
         'alt_text',
         'side',
         'is_featured',

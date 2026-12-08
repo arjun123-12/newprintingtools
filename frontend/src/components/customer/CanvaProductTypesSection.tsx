@@ -2,6 +2,7 @@
 
 import React, { useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowRight,
@@ -169,20 +170,33 @@ function SafeProductImage({
     return <FallbackIcon aria-hidden={true} className={fallbackIconClass} />;
   }
 
+  const isLocalOrDataUrl =
+    validSrc.startsWith('data:') ||
+    validSrc.startsWith('blob:') ||
+    validSrc.includes('127.0.0.1') ||
+    validSrc.includes('localhost');
+
   return (
-    /* eslint-disable-next-line @next/next/no-img-element */
-    <img
+    <Image
       src={validSrc}
       alt={alt}
+      width={240}
+      height={180}
+      sizes="(max-width: 768px) 50vw, 240px"
+      unoptimized={isLocalOrDataUrl}
       className={className}
-      loading="lazy"
-      decoding="async"
       onError={() => setFailedSrc(src || null)}
     />
   );
 }
 
-export function CanvaProductTypesSection() {
+export function CanvaProductTypesSection({
+  initialProducts,
+  initialCategories,
+}: {
+  initialProducts?: ProductItem[];
+  initialCategories?: CategoryItem[];
+} = {}) {
   const [selectedType, setSelectedType] = useState<string>('all');
   const [search, setSearch] = useState('');
   const stripRef = useRef<HTMLDivElement>(null);
@@ -200,6 +214,7 @@ export function CanvaProductTypesSection() {
         ? (response.data.data as ProductItem[])
         : [];
     },
+    ...(initialProducts && initialProducts.length > 0 ? { initialData: initialProducts } : {}),
     staleTime: 60 * 1000,
     gcTime: 10 * 60 * 1000,
     retry: 1,
@@ -213,6 +228,7 @@ export function CanvaProductTypesSection() {
         ? (response.data.data as CategoryItem[])
         : [];
     },
+    ...(initialCategories && initialCategories.length > 0 ? { initialData: initialCategories } : {}),
     staleTime: 60 * 1000,
     gcTime: 10 * 60 * 1000,
     retry: 1,

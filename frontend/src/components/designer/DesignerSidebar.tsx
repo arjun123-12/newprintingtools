@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import {
   ChevronLeft,
   Crop,
@@ -25,21 +26,22 @@ import {
 } from '@/types/designer';
 import { safeLocalStorage } from '@/utils/storageHelper';
 import { CanvasManager } from './canvas/CanvasManager';
-import { TemplatesPanel } from './panels/TemplatesPanel';
-import { ElementsPanel } from './panels/ElementsPanel';
-import { ShapesPanel } from './panels/ShapesPanel';
-import { FramesPanel } from './panels/FramesPanel';
-import { StockPhotosPanel } from './panels/StockPhotosPanel';
-import { FreepikPanel } from './panels/FreepikPanel';
-import { UploadsPanel } from './panels/UploadsPanel';
-import { IconsPanel } from './panels/IconsPanel';
-import { TextPanel } from './panels/TextPanel';
-import { LayersPanel } from './panels/LayersPanel';
-import { BackgroundPanel } from './panels/BackgroundPanel';
-import { BorderPanel } from './panels/BorderPanel';
-import { PositionPanel } from './panels/PositionPanel';
-import ColorPanel from './panels/ColorPanel';
-import { TextEffectsPanel } from './panels/TextEffectsPanel';
+
+const TemplatesPanel = dynamic(() => import('./panels/TemplatesPanel').then((m) => m.TemplatesPanel), { ssr: false });
+const ElementsPanel = dynamic(() => import('./panels/ElementsPanel').then((m) => m.ElementsPanel), { ssr: false });
+const ShapesPanel = dynamic(() => import('./panels/ShapesPanel').then((m) => m.ShapesPanel), { ssr: false });
+const FramesPanel = dynamic(() => import('./panels/FramesPanel').then((m) => m.FramesPanel), { ssr: false });
+const StockPhotosPanel = dynamic(() => import('./panels/StockPhotosPanel').then((m) => m.StockPhotosPanel), { ssr: false });
+const FreepikPanel = dynamic(() => import('./panels/FreepikPanel').then((m) => m.FreepikPanel), { ssr: false });
+const UploadsPanel = dynamic(() => import('./panels/UploadsPanel').then((m) => m.UploadsPanel), { ssr: false });
+const IconsPanel = dynamic(() => import('./panels/IconsPanel').then((m) => m.IconsPanel), { ssr: false });
+const TextPanel = dynamic(() => import('./panels/TextPanel').then((m) => m.TextPanel), { ssr: false });
+const LayersPanel = dynamic(() => import('./panels/LayersPanel').then((m) => m.LayersPanel), { ssr: false });
+const BackgroundPanel = dynamic(() => import('./panels/BackgroundPanel').then((m) => m.BackgroundPanel), { ssr: false });
+const BorderPanel = dynamic(() => import('./panels/BorderPanel').then((m) => m.BorderPanel), { ssr: false });
+const PositionPanel = dynamic(() => import('./panels/PositionPanel').then((m) => m.PositionPanel), { ssr: false });
+const ColorPanel = dynamic(() => import('./panels/ColorPanel'), { ssr: false });
+const TextEffectsPanel = dynamic(() => import('./panels/TextEffectsPanel').then((m) => m.TextEffectsPanel), { ssr: false });
 
 interface DesignerSidebarProps {
   activeTab: ActiveSidebarTab;
@@ -400,7 +402,7 @@ export const DesignerSidebar: React.FC<DesignerSidebarProps> = ({
                 <FreepikPanel canvasManager={canvasManager} />
               )}
 
-              <div className={activeTab === 'text' ? 'h-full' : 'hidden'}>
+              {activeTab === 'text' && (
                 <TextPanel
                   canvasManager={canvasManager}
                   selected={selected}
@@ -408,7 +410,7 @@ export const DesignerSidebar: React.FC<DesignerSidebarProps> = ({
                   loadMoreUploadedFontsRequest={loadMoreUploadedFontsRequest}
                   onFontPaginationAvailabilityChange={updateFontPagination}
                 />
-              </div>
+              )}
 
               {activeTab === 'uploads' && (
                 <UploadsPanel

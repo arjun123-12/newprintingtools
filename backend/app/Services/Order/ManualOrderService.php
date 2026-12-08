@@ -119,7 +119,11 @@ class ManualOrderService
                 }
             }
 
-            $storage->put($previewPath, $previewBytes, ['visibility' => 'public', 'ContentType' => 'image/jpeg']);
+            $storage->put($previewPath, $previewBytes, [
+                'visibility' => 'public',
+                'ContentType' => 'image/jpeg',
+                'CacheControl' => 'public, max-age=31536000, immutable',
+            ]);
             return ['storage_path' => $previewPath, 'disk' => $disk];
         } catch (\Throwable $exception) {
             Log::warning('Unable to generate customer proof preview.', [
@@ -436,7 +440,9 @@ class ManualOrderService
         $cleanPath = ltrim($storagePath, '/');
         $cleanPath = preg_replace('#^/?(storage/|public/storage/)?#i', '', $cleanPath);
 
-        $configuredPublic = env('LIVE_STORAGE_URL') ?: env('CLOUDFLARE_R2_PUBLIC_URL');
+        $configuredPublic = env('LIVE_STORAGE_URL')
+            ?: config('filesystems.disks.r2_public.url')
+            ?: env('CLOUDFLARE_R2_PUBLIC_URL');
         if (!empty($configuredPublic) && !str_contains($configuredPublic, 'localhost') && !str_contains($configuredPublic, '127.0.0.1')) {
             return rtrim($configuredPublic, '/') . '/' . $cleanPath;
         }
@@ -489,7 +495,8 @@ class ManualOrderService
             // Determine version number
             $targetVersion = $versionNumber ?: (($artwork->current_version ?: 1) + (ArtworkVersion::where('artwork_id', $artwork->id)->exists() ? 1 : 0));
 
-            $disk = 'public';
+            $objectStorage = app(\App\Services\Storage\ObjectStorageService::class);
+            $disk = $objectStorage->publicDisk();
             $processedFiles = [];
             $primaryUrl = null;
             $primaryThumb = null;
@@ -507,8 +514,19 @@ class ManualOrderService
                         $label = ($index === 1 && count($uploadedFiles) === 2) ? 'Back' : 'Front';
                     }
                     $safeFilename = 'proof_' . $order->order_number . '_v' . $targetVersion . '_' . Str::slug(pathinfo($originalName, PATHINFO_FILENAME)) . '_' . Str::random(6) . '.' . $file->getClientOriginalExtension();
-                    
-                    $storagePath = $file->storeAs('proofs/' . $order->id, $safeFilename, $disk);
+                    $proofKey = 'proofs/' . $order->id . '/' . $safeFilename;
+                    $storedProof = $objectStorage->putUploadedFile(
+                        file: $file,
+                        category: \App\Services\Storage\ObjectStorageService::CATEGORY_PROOF,
+                        customKey: $proofKey,
+                        context: [
+                            'disk' => $disk,
+                            'user_id' => $staffUser->id,
+                            'owner_type' => Order::class,
+                            'owner_id' => (string) $order->id,
+                        ]
+                    );
+                    $storagePath = $storedProof->object_key;
                     $url = static::formatLivePublicStorageUrl($storagePath);
                     $preview = static::ensureCustomerProofPreview($disk, $storagePath);
                     $previewUrl = $preview

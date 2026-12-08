@@ -8722,6 +8722,7 @@ export class CanvasManager {
       } else {
         active.scaleToWidth(w);
       }
+      this.syncVisualEffectsGeometry(active);
       active.setCoords();
     } else if (prop === 'height') {
       const h = Math.max(Number(value), 1);
@@ -8730,6 +8731,7 @@ export class CanvasManager {
       } else {
         active.scaleToHeight(h);
       }
+      this.syncVisualEffectsGeometry(active);
       active.setCoords();
     } else if (prop === 'angle') {
       active.set('angle', value as number);
@@ -13263,6 +13265,9 @@ export class CanvasManager {
           noScaleCache: false,
           dirty: true,
         });
+      } else if (target.strokeUniform && target.hasStroke()) {
+        // Redraw the stroke at the new dimensions instead of stretching the cached outline.
+        target.set({ noScaleCache: false, dirty: true });
       }
 
       const activeCorner =

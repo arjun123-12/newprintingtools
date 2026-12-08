@@ -3,6 +3,7 @@
 namespace App\Services\Artwork;
 
 use App\Models\Artwork;
+use App\Services\Storage\ObjectStorageService;
 use Illuminate\Support\Facades\Storage;
 
 class ArtworkValidationService
@@ -68,6 +69,9 @@ class ArtworkValidationService
         $storageDisk = $artwork->storage_disk ?: 'public';
         $storagePath = $artwork->storage_path;
 
+        $objectStorage = app(ObjectStorageService::class);
+        $resolvedDisk = null;
+
         if ($artwork->source_type === 'designer') {
             // Online designer canvas project
             $filePresent = !empty($artwork->canvas_json);
@@ -90,13 +94,16 @@ class ArtworkValidationService
                 ];
             }
         } else {
-            // Uploaded file
+            // Uploaded file (R2 private/public or legacy local disk)
             if (!empty($storagePath)) {
-                if (Storage::disk($storageDisk)->exists($storagePath)) {
+                $resolvedDisk = $objectStorage->resolveReadableDisk($storageDisk, $storagePath);
+                if ($resolvedDisk) {
                     $filePresent = true;
-                    $fileSize = Storage::disk($storageDisk)->size($storagePath);
-                    $localFilePath = Storage::disk($storageDisk)->path($storagePath);
-                    $mimeType = $mimeType ?: Storage::disk($storageDisk)->mimeType($storagePath);
+                    $fileSize = Storage::disk($resolvedDisk)->size($storagePath);
+                    $mimeType = $mimeType ?: Storage::disk($resolvedDisk)->mimeType($storagePath);
+                    if (!$objectStorage->isR2Disk($resolvedDisk)) {
+                        $localFilePath = Storage::disk($resolvedDisk)->path($storagePath);
+                    }
                 } elseif (file_exists($storagePath)) {
                     $filePresent = true;
                     $localFilePath = $storagePath;
@@ -153,29 +160,37 @@ class ArtworkValidationService
         // -------------------------------------------------------------
         // 3. DIMENSIONS & RESOLUTION / DPI AT PRINT SIZE
         // -------------------------------------------------------------
-        // Extract real image pixel dimensions if local file is inspectable
-        if ($filePresent && $localFilePath && file_exists($localFilePath)) {
-            $imageInfo = @getimagesize($localFilePath);
-            if (is_array($imageInfo)) {
-                $widthPx = $imageInfo[0] ?? $widthPx;
-                $heightPx = $imageInfo[1] ?? $heightPx;
-
-                // Color channels detection
-                $channels = $imageInfo['channels'] ?? null;
-                if ($channels === 4) {
-                    $colorProfile = 'CMYK';
-                    $colorProfileVerified = true;
-                    $colorProfileStatus = 'verified';
-                } elseif ($channels === 3) {
-                    $colorProfile = 'RGB';
-                    $colorProfileVerified = true;
-                    $colorProfileStatus = 'warning';
-                } elseif ($channels === 1) {
-                    $colorProfile = 'Grayscale';
-                    $colorProfileVerified = true;
-                    $colorProfileStatus = 'verified';
-                }
+        // Extract real image pixel dimensions if inspectable (works for both local and R2 files)
+        $inspectLocalImage = function (string $path) use (&$widthPx, &$heightPx, &$colorProfile, &$colorProfileVerified, &$colorProfileStatus): void {
+            $imageInfo = @getimagesize($path);
+            if (!is_array($imageInfo)) {
+                return;
             }
+            $widthPx = $imageInfo[0] ?? $widthPx;
+            $heightPx = $imageInfo[1] ?? $heightPx;
+
+            $channels = $imageInfo['channels'] ?? null;
+            if ($channels === 4) {
+                $colorProfile = 'CMYK';
+                $colorProfileVerified = true;
+                $colorProfileStatus = 'verified';
+            } elseif ($channels === 3) {
+                $colorProfile = 'RGB';
+                $colorProfileVerified = true;
+                $colorProfileStatus = 'warning';
+            } elseif ($channels === 1) {
+                $colorProfile = 'Grayscale';
+                $colorProfileVerified = true;
+                $colorProfileStatus = 'verified';
+            }
+        };
+
+        if ($filePresent && $localFilePath && file_exists($localFilePath)) {
+            $inspectLocalImage($localFilePath);
+        } elseif ($filePresent && $resolvedDisk && $storagePath) {
+            try {
+                $objectStorage->withLocalCopy($resolvedDisk, $storagePath, $inspectLocalImage);
+            } catch (\Throwable) {}
         }
 
         // Resolve target print size in millimeters

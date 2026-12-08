@@ -31,6 +31,9 @@ const API_URL =
   process.env.NEXT_PUBLIC_API_URL ??
   'http://127.0.0.1:8000/api/v1';
 
+const ADMIN_AUTH_CACHE_TTL_MS = 60_000;
+let cachedAdminAuth: { token: string; user: CustomerUser; verifiedAt: number } | null = null;
+
 export default function AdminAuthGuard({
   children,
 }: AdminAuthGuardProps) {
@@ -56,9 +59,79 @@ export default function AdminAuthGuard({
     const token = getAuthToken();
 
     if (!token) {
+      cachedAdminAuth = null;
       setAuthStatus('unauthorized');
       rememberAdminReturnPath();
       router.replace('/admin/login');
+      return;
+    }
+
+    const applyAuthorizedUser = (user: CustomerUser): void => {
+      const isActive = user && user.is_active !== false;
+      const isAdmin = user && (user.role === 'admin' || user.role === 'staff' || Boolean(user.is_admin) || Boolean(user.is_super_admin));
+
+      if (!isActive || !isAdmin) {
+        cachedAdminAuth = null;
+        removeAuthToken();
+        setAuthStatus('unauthorized');
+        rememberAdminReturnPath();
+        router.replace('/admin/login');
+        return;
+      }
+
+      setCurrentUser(user);
+
+      if (user.must_change_password && !isChangePasswordPage) {
+        router.replace('/admin/change-password');
+        return;
+      }
+
+      const requiredPermission = getRequiredPermissionForPath(pathname);
+
+      if (requiredPermission === 'assistant') {
+        if (!canAccessSection(user, 'orders') || !canAccessSection(user, 'enquiries')) {
+          setDeniedSection('Orders and Customer Enquiries');
+          setAuthStatus('forbidden');
+          return;
+        }
+      } else if (requiredPermission === 'super_admin') {
+        if (!isSuperAdmin(user)) {
+          setDeniedSection('Staff & System Permissions (Super Administrator only)');
+          setAuthStatus('forbidden');
+          return;
+        }
+      } else if (requiredPermission && requiredPermission !== 'dashboard') {
+        if (!canAccessSection(user, requiredPermission)) {
+          const permMeta = ADMIN_PERMISSIONS.find((p) => p.key === requiredPermission);
+          setDeniedSection(permMeta ? permMeta.name : requiredPermission);
+          setAuthStatus('forbidden');
+          return;
+        }
+      } else if (requiredPermission === 'dashboard') {
+        if (!isSuperAdmin(user) && !canAccessSection(user, 'dashboard')) {
+          const firstRoute = getFirstPermittedRoute(user);
+          if (firstRoute !== pathname && firstRoute !== '/admin/dashboard') {
+            router.replace(firstRoute);
+            return;
+          } else if (!canAccessSection(user, 'dashboard')) {
+            setDeniedSection('Dashboard');
+            setAuthStatus('forbidden');
+            return;
+          }
+        }
+      }
+
+      setVerifiedPath(pathname);
+      setAuthStatus('authorized');
+    };
+
+    if (
+      attempt === 0 &&
+      cachedAdminAuth &&
+      cachedAdminAuth.token === token &&
+      Date.now() - cachedAdminAuth.verifiedAt < ADMIN_AUTH_CACHE_TTL_MS
+    ) {
+      applyAuthorizedUser(cachedAdminAuth.user);
       return;
     }
 
@@ -83,6 +156,7 @@ export default function AdminAuthGuard({
 
         // Explicit unauthorized or forbidden response from backend
         if (response.status === 401 || response.status === 403) {
+          cachedAdminAuth = null;
           removeAuthToken();
           setAuthStatus('unauthorized');
           rememberAdminReturnPath();
@@ -99,66 +173,10 @@ export default function AdminAuthGuard({
         const result = await response.json();
         if (controller.signal.aborted) return;
         const user: CustomerUser = result?.data;
-
-        // Verify active and admin/staff status
-        const isActive = user && user.is_active !== false;
-        const isAdmin = user && (user.role === 'admin' || user.role === 'staff' || Boolean(user.is_admin) || Boolean(user.is_super_admin));
-
-        if (!isActive || !isAdmin) {
-          removeAuthToken();
-          setAuthStatus('unauthorized');
-          rememberAdminReturnPath();
-          router.replace('/admin/login');
-          return;
+        if (user) {
+          cachedAdminAuth = { token, user, verifiedAt: Date.now() };
         }
-
-        setCurrentUser(user);
-
-        // Enforce password change on first login
-        if (user.must_change_password && !isChangePasswordPage) {
-          router.replace('/admin/change-password');
-          return;
-        }
-
-        // Check granular section permission
-        const requiredPermission = getRequiredPermissionForPath(pathname);
-
-        if (requiredPermission === 'assistant') {
-          if (!canAccessSection(user, 'orders') || !canAccessSection(user, 'enquiries')) {
-            setDeniedSection('Orders and Customer Enquiries');
-            setAuthStatus('forbidden');
-            return;
-          }
-        } else if (requiredPermission === 'super_admin') {
-          if (!isSuperAdmin(user)) {
-            setDeniedSection('Staff & System Permissions (Super Administrator only)');
-            setAuthStatus('forbidden');
-            return;
-          }
-        } else if (requiredPermission && requiredPermission !== 'dashboard') {
-          if (!canAccessSection(user, requiredPermission)) {
-            const permMeta = ADMIN_PERMISSIONS.find((p) => p.key === requiredPermission);
-            setDeniedSection(permMeta ? permMeta.name : requiredPermission);
-            setAuthStatus('forbidden');
-            return;
-          }
-        } else if (requiredPermission === 'dashboard') {
-          // If staff doesn't have dashboard permission, redirect to their first permitted route
-          if (!isSuperAdmin(user) && !canAccessSection(user, 'dashboard')) {
-            const firstRoute = getFirstPermittedRoute(user);
-            if (firstRoute !== pathname && firstRoute !== '/admin/dashboard') {
-              router.replace(firstRoute);
-              return;
-            } else if (!canAccessSection(user, 'dashboard')) {
-              setDeniedSection('Dashboard');
-              setAuthStatus('forbidden');
-              return;
-            }
-          }
-        }
-
-        setVerifiedPath(pathname);
-        setAuthStatus('authorized');
+        applyAuthorizedUser(user);
       } catch {
         if (!controller.signal.aborted) setAuthStatus('unavailable');
       } finally {

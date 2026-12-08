@@ -7,18 +7,21 @@ use App\Jobs\ProcessDesignExportJob;
 use App\Models\DesignExport;
 use App\Services\DesignExportService;
 use App\Services\ImageQualityService;
+use App\Services\Storage\ObjectStorageService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 use Throwable;
 
 class ExportController extends Controller
 {
     public function __construct(
         protected DesignExportService $exportService,
-        protected ImageQualityService $qualityService
+        protected ImageQualityService $qualityService,
+        protected ObjectStorageService $objectStorage
     ) {}
 
     /**
@@ -175,9 +178,9 @@ class ExportController extends Controller
     }
 
     /**
-     * Download the completed export file.
+     * Download the completed export file cleanly from R2 private or legacy local storage.
      */
-    public function download(Request $request, string $exportId): BinaryFileResponse|JsonResponse
+    public function download(Request $request, string $exportId): StreamedResponse|BinaryFileResponse|JsonResponse
     {
         $export = DesignExport::findOrFail($exportId);
         $this->authorizeExportAccess($request, $export);
@@ -190,22 +193,68 @@ class ExportController extends Controller
             ], 400);
         }
 
-        if (!Storage::disk('public')->exists($export->file_path)) {
+        $disk = $this->objectStorage->resolveReadableDisk($export->storage_disk, $export->file_path);
+        if (!$disk) {
             return response()->json([
                 'success' => false,
                 'message' => 'Export file was not found in storage.',
             ], 404);
         }
 
-        $absolutePath = Storage::disk('public')->path($export->file_path);
-        $filename = $export->file_name ?: basename($absolutePath);
+        $filename = $export->file_name ?: basename($export->file_path);
 
-        // Sanitize filename to prevent header injection
-        $sanitizedFilename = preg_replace('/[^A-Za-z0-9._-]/', '_', $filename);
+        return $this->objectStorage->streamResponse(
+            disk: $disk,
+            key: $export->file_path,
+            mimeType: $export->mime_type ?: 'application/octet-stream',
+            downloadFilename: $filename,
+            inline: false,
+            cors: false
+        );
+    }
 
-        return response()->download($absolutePath, $sanitizedFilename, [
-            'Content-Type' => $export->mime_type ?: 'application/octet-stream',
-            'Cache-Control' => 'no-cache, no-store, must-revalidate',
+    /**
+     * Generate a short-lived presigned URL to download an authorized export directly from Cloudflare R2.
+     */
+    public function downloadUrl(Request $request, string $exportId): JsonResponse
+    {
+        $export = DesignExport::findOrFail($exportId);
+        $this->authorizeExportAccess($request, $export);
+
+        if ($export->status !== DesignExport::STATUS_COMPLETED || empty($export->file_path)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Export is not ready for download.',
+                'status' => $export->status,
+            ], 400);
+        }
+
+        $disk = $this->objectStorage->resolveReadableDisk($export->storage_disk, $export->file_path);
+        if (!$disk) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Export file was not found in storage.',
+            ], 404);
+        }
+
+        $ttl = (int) config('filesystems.r2_options.presign_download_ttl_minutes', 15);
+        $filename = $export->file_name ?: basename($export->file_path);
+        $url = $this->objectStorage->presignedDownloadUrl(
+            disk: $disk,
+            key: $export->file_path,
+            downloadFilename: $filename,
+            ttlMinutes: $ttl,
+            inline: false
+        );
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'export_id' => $export->id,
+                'url' => $url,
+                'expires_in_minutes' => $ttl,
+                'file_name' => $filename,
+            ],
         ]);
     }
 

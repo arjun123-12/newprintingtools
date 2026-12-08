@@ -100,13 +100,25 @@ class ImageQualityController extends Controller
         $userId = $request->user()?->id;
         $sessionId = $validated['session_id'] ?? (string) Str::uuid();
 
+        $objectStorage = app(\App\Services\Storage\ObjectStorageService::class);
+        $storedDisk = $objectStorage->privateDisk();
+
         if ($request->hasFile('image')) {
             $file = $request->file('image');
             $ext = strtolower($file->getClientOriginalExtension());
             $filename = Str::uuid() . '.' . $ext;
             $relativePath = "images/originals/{$filename}";
 
-            Storage::disk('public')->put($relativePath, file_get_contents($file->getPathname()));
+            $stored = $objectStorage->putUploadedFile(
+                file: $file,
+                category: \App\Services\Storage\ObjectStorageService::CATEGORY_UPSCALED_IMAGE,
+                customKey: $relativePath,
+                context: [
+                    'user_id' => $userId,
+                    'session_id' => $sessionId,
+                ]
+            );
+            $storedDisk = $stored->disk;
             $info = @getimagesize($file->getPathname());
             $width = $info[0] ?? 0;
             $height = $info[1] ?? 0;
@@ -117,6 +129,7 @@ class ImageQualityController extends Controller
             try {
                 $downloaded = $this->qualityService->fetchAndStoreRemoteImage($validated['image_url'], 'originals');
                 $relativePath = $downloaded['path'];
+                $storedDisk = $downloaded['disk'] ?? $storedDisk;
                 $width = $downloaded['width'];
                 $height = $downloaded['height'];
                 $checksum = $downloaded['checksum'];
@@ -141,6 +154,7 @@ class ImageQualityController extends Controller
             'session_id' => $sessionId,
             'file_name' => $filename,
             'original_path' => $relativePath,
+            'storage_disk' => $storedDisk,
             'file_checksum' => $checksum,
             'original_width' => $width,
             'original_height' => $height,
@@ -179,7 +193,11 @@ class ImageQualityController extends Controller
 
         // If already completed and file exists, return immediately
         if ($designImage->upscale_status === DesignImage::STATUS_COMPLETED && !empty($designImage->upscaled_path)) {
-            if (Storage::disk('public')->exists($designImage->upscaled_path)) {
+            $existingDisk = app(\App\Services\Storage\ObjectStorageService::class)->resolveReadableDisk(
+                $designImage->storage_disk,
+                $designImage->upscaled_path
+            );
+            if ($existingDisk) {
                 return response()->json([
                     'success' => true,
                     'message' => 'Image is already enhanced.',

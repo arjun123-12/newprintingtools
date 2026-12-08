@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\DesignExport;
 use App\Models\DesignImage;
+use App\Services\Storage\ObjectStorageService;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -16,7 +17,8 @@ class DesignExportService
 {
     public function __construct(
         protected ImageQualityService $qualityService,
-        protected ImageUpscaleService $upscaleService
+        protected ImageUpscaleService $upscaleService,
+        protected ObjectStorageService $objectStorage
     ) {}
 
     /**
@@ -32,6 +34,11 @@ class DesignExportService
             'status' => DesignExport::STATUS_PROCESSING,
             'progress' => 10,
         ]);
+
+        $tempExportDir = storage_path('app/temp/exports/' . $export->id);
+        if (!is_dir($tempExportDir)) {
+            @mkdir($tempExportDir, 0755, true);
+        }
 
         try {
             $format = strtolower($export->format);
@@ -98,8 +105,8 @@ class DesignExportService
 
                     $outFilename = "{$documentName}-{$fileSuffix}.{$format}";
 
-                    // Render file based on format
-                    $filePath = $this->renderPageFormat(
+                    // Render file in temp workspace
+                    $localRenderedPath = $this->renderPageFormat(
                         format: $format,
                         pageData: $pageData,
                         dimensions: $dimensions,
@@ -109,11 +116,12 @@ class DesignExportService
                         backgroundColor: $bgColor,
                         filename: $outFilename,
                         colorMode: $colorMode,
-                        iccProfile: $iccProfile
+                        iccProfile: $iccProfile,
+                        outputDirectory: $tempExportDir
                     );
 
                     $generatedFiles[] = [
-                        'path' => $filePath,
+                        'path' => $localRenderedPath,
                         'filename' => $outFilename,
                         'side' => $sideName,
                         'variant' => $variant,
@@ -137,22 +145,20 @@ class DesignExportService
                 'generated_at' => now()->toIso8601String(),
             ];
 
-            // 4. If multiple files (or normal + enhanced requested), package into ZIP
+            // 4. Package into ZIP if multiple files, then upload final export to private R2 storage
             if (count($generatedFiles) > 1 || ($includeNormal && $includeEnhanced)) {
                 $zipFilename = "{$documentName}-{$targetDpi}dpi.zip";
-                $zipRelativePath = "exports/{$zipFilename}";
-                $zipAbsolutePath = Storage::disk('public')->path($zipRelativePath);
+                $localFinalPath = $tempExportDir . DIRECTORY_SEPARATOR . $zipFilename;
 
                 $zip = new ZipArchive();
-                if ($zip->open($zipAbsolutePath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+                if ($zip->open($localFinalPath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
                     throw new RuntimeException('Failed to create export ZIP archive.');
                 }
 
                 // Add all rendered files
                 foreach ($generatedFiles as $f) {
-                    $absPath = Storage::disk('public')->path($f['path']);
-                    if (file_exists($absPath)) {
-                        $zip->addFile($absPath, $f['filename']);
+                    if (file_exists($f['path'])) {
+                        $zip->addFile($f['path'], $f['filename']);
                     }
                 }
 
@@ -160,22 +166,38 @@ class DesignExportService
                 $zip->addFromString('export-report.json', json_encode($reportData, JSON_PRETTY_PRINT));
                 $zip->close();
 
-                $finalPath = $zipRelativePath;
                 $finalFilename = $zipFilename;
                 $finalMime = 'application/zip';
-                $finalSize = filesize($zipAbsolutePath);
+                $finalSize = filesize($localFinalPath);
+                $finalKey = "exports/{$export->id}/{$zipFilename}";
             } else {
                 $single = $generatedFiles[0];
-                $finalPath = $single['path'];
+                $localFinalPath = $single['path'];
                 $finalFilename = $single['filename'];
                 $finalMime = $this->getMimeForFormat($format);
-                $finalSize = Storage::disk('public')->size($finalPath);
+                $finalSize = filesize($localFinalPath);
+                $finalKey = "exports/{$export->id}/{$finalFilename}";
             }
+
+            $storedExport = $this->objectStorage->putLocalFile(
+                localFilePath: $localFinalPath,
+                category: ObjectStorageService::CATEGORY_PDF_EXPORT,
+                key: $finalKey,
+                mimeType: $finalMime,
+                originalName: $finalFilename,
+                context: [
+                    'user_id' => $export->user_id,
+                    'session_id' => $export->session_id,
+                    'owner_type' => DesignExport::class,
+                    'owner_id' => $export->id,
+                ]
+            );
 
             $export->update([
                 'status' => DesignExport::STATUS_COMPLETED,
                 'progress' => 100,
-                'file_path' => $finalPath,
+                'file_path' => $storedExport->object_key,
+                'storage_disk' => $storedExport->disk,
                 'file_name' => $finalFilename,
                 'file_size' => $finalSize,
                 'mime_type' => $finalMime,
@@ -195,6 +217,8 @@ class DesignExportService
             ]);
 
             throw $e;
+        } finally {
+            $this->cleanupDirectory($tempExportDir);
         }
     }
 
@@ -283,7 +307,7 @@ class DesignExportService
                     if (!$designImage && !empty($obj['src'])) {
                         // Register image from src
                         $parsedPath = preg_replace('#^.*?/api/v1/storage/#', '', $obj['src']);
-                        if (Storage::disk('public')->exists($parsedPath)) {
+                        if ($this->objectStorage->resolveReadableDisk(null, $parsedPath)) {
                             $designImage = DesignImage::where('original_path', $parsedPath)->first();
                         }
                     }
@@ -321,16 +345,14 @@ class DesignExportService
         string $backgroundColor,
         string $filename,
         string $colorMode = 'rgb',
-        string $iccProfile = 'fogra39'
+        string $iccProfile = 'fogra39',
+        ?string $outputDirectory = null
     ): string {
-        $relativePath = "exports/{$filename}";
-        $absolutePath = Storage::disk('public')->path($relativePath);
-
-        // Ensure exports directory exists
-        $dir = dirname($absolutePath);
+        $dir = $outputDirectory ?: storage_path('app/temp/exports');
         if (!is_dir($dir)) {
             @mkdir($dir, 0755, true);
         }
+        $absolutePath = rtrim($dir, '/\\') . DIRECTORY_SEPARATOR . $filename;
 
         $multiplier = max(1.0, $targetDpi / 72.0);
 
@@ -446,7 +468,26 @@ class DesignExportService
             file_put_contents($absolutePath, $imageData);
         }
 
-        return $relativePath;
+        return $absolutePath;
+    }
+
+    protected function cleanupDirectory(string $dir): void
+    {
+        if (!is_dir($dir)) {
+            return;
+        }
+        foreach (@scandir($dir) ?: [] as $item) {
+            if ($item === '.' || $item === '..') {
+                continue;
+            }
+            $itemPath = $dir . DIRECTORY_SEPARATOR . $item;
+            if (is_dir($itemPath)) {
+                $this->cleanupDirectory($itemPath);
+            } else {
+                @unlink($itemPath);
+            }
+        }
+        @rmdir($dir);
     }
 
     protected function resolveIccProfilePath(string $profileId): string

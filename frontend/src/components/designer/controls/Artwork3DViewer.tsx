@@ -76,7 +76,11 @@ export const Artwork3DViewer: React.FC<Artwork3DViewerProps> = ({
     }
   }, [activeSide, isCompact]);
 
-  // Gentle front-facing auto-rotate oscillation to prevent the front artwork from disappearing
+  const cardTransformRef = useRef<HTMLDivElement | null>(null);
+  const liveRotYRef = useRef<number>(rotY);
+  liveRotYRef.current = rotY;
+
+  // Gentle front-facing auto-rotate oscillation updating DOM directly without 60fps React re-renders
   useEffect(() => {
     if (!isAutoRotating || isDragging) return;
 
@@ -85,25 +89,29 @@ export const Artwork3DViewer: React.FC<Artwork3DViewerProps> = ({
 
     const animate = (now: number) => {
       const elapsed = (now - startTime) / 1000;
-      // Oscillate smoothly within -20° to +20° so the front artwork remains in clear view while showcasing 3D depth
       const angle = Math.sin(elapsed * 1.2) * 20;
-      setRotY(angle);
+      liveRotYRef.current = angle;
+      if (cardTransformRef.current) {
+        cardTransformRef.current.style.transform = `scale(${zoom}) rotateX(${rotX}deg) rotateY(${angle}deg)`;
+      }
       animId = requestAnimationFrame(animate);
     };
 
     animId = requestAnimationFrame(animate);
     return () => cancelAnimationFrame(animId);
-  }, [isAutoRotating, isDragging]);
+  }, [isAutoRotating, isDragging, zoom, rotX]);
 
   // Pointer Drag Handlers
   const handlePointerDown = (e: React.PointerEvent) => {
+    const startRotY = liveRotYRef.current;
+    setRotY(startRotY);
     setIsDragging(true);
     setIsAutoRotating(false);
     setDragStart({
       x: e.clientX,
       y: e.clientY,
       startRotX: rotX,
-      startRotY: rotY,
+      startRotY,
     });
     (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
   };
@@ -278,6 +286,7 @@ export const Artwork3DViewer: React.FC<Artwork3DViewerProps> = ({
       >
         {/* 3D Transform Object with Paper Edge Thickness & Shadow */}
         <div
+          ref={cardTransformRef}
           className="relative transition-transform duration-75 ease-out"
           style={{
             transformStyle: 'preserve-3d',

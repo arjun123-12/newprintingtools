@@ -177,15 +177,7 @@ class ClientBriefController extends Controller
                                     $file
                                         ->size_bytes,
 
-                                'url' =>
-                                    url(
-                                        '/storage/' .
-                                            ltrim(
-                                                $file
-                                                    ->file_path,
-                                                '/'
-                                            )
-                                    ),
+                                'url' => $file->file_url,
                             ]
                         ),
                 'messages' => $brief->messages->map(fn ($message) => [
@@ -438,12 +430,20 @@ class ClientBriefController extends Controller
             'message' => ['nullable','string','max:5000'],
         ]);
         $file = $data['file'];
-        $extension = strtolower($file->getClientOriginalExtension());
-        $path = $file->storeAs('client-briefs/'.$brief->uuid, \Illuminate\Support\Str::uuid().($extension ? '.'.$extension : ''), 'public');
-        if (!$path) return response()->json(['success' => false, 'message' => 'Could not store design file.'], 500);
+        $stored = app(\App\Services\Storage\ObjectStorageService::class)->putUploadedFile(
+            file: $file,
+            category: \App\Services\Storage\ObjectStorageService::CATEGORY_CLIENT_BRIEF,
+            context: [
+                'user_id' => $request->user()?->id,
+                'owner_type' => \App\Models\ClientBrief::class,
+                'owner_id' => (string) $brief->id,
+                'scope' => $brief->uuid,
+            ]
+        );
         $brief->files()->create([
             'file_type' => 'design', 'original_name' => $file->getClientOriginalName(),
-            'file_path' => $path, 'mime_type' => $file->getMimeType(), 'size_bytes' => $file->getSize(),
+            'file_path' => $stored->object_key, 'storage_disk' => $stored->disk,
+            'mime_type' => $file->getMimeType(), 'size_bytes' => $file->getSize(),
         ]);
         if (!empty($data['message'])) $brief->messages()->create(['author' => 'employee', 'message' => $data['message']]);
         $brief->update(['status' => 'proof_sent']);
@@ -463,12 +463,23 @@ class ClientBriefController extends Controller
             'image' => ['nullable','image','max:10240','required_without:message'],
         ]);
         $image = $request->file('image');
-        $path = $image?->store('client-briefs/'.$brief->uuid.'/chat', 'public');
-        if ($image && !$path) return response()->json(['success' => false, 'message' => 'Could not store the chat image.'], 500);
+        $stored = $image
+            ? app(\App\Services\Storage\ObjectStorageService::class)->putUploadedFile(
+                file: $image,
+                category: \App\Services\Storage\ObjectStorageService::CATEGORY_CLIENT_BRIEF,
+                context: [
+                    'user_id' => $request->user()?->id,
+                    'owner_type' => \App\Models\ClientBrief::class,
+                    'owner_id' => (string) $brief->id,
+                    'scope' => $brief->uuid . '/chat',
+                ]
+            )
+            : null;
         $message = trim((string) ($data['message'] ?? ''));
         $brief->messages()->create([
             'author' => 'employee', 'message' => $message,
-            'attachment_path' => $path,
+            'attachment_path' => $stored?->object_key,
+            'attachment_disk' => $stored?->disk,
             'attachment_name' => $image?->getClientOriginalName(),
             'attachment_mime_type' => $image?->getMimeType(),
         ]);

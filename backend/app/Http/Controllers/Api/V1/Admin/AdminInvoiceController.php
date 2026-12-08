@@ -128,27 +128,35 @@ class AdminInvoiceController extends Controller
 
         $orders = $query->get();
 
-        // Calculate KPI Stats across all orders
-        $allOrders = Order::with('payments')->get();
-        $paidOrders = $allOrders->filter(fn ($o) => (string) ($o->payment_status->value ?? $o->payment_status) === 'paid');
+        // Calculate KPI Stats cleanly in SQL instead of loading every order + payment into PHP memory
+        $orderAgg = Order::query()->selectRaw(
+            "COUNT(*) as total_orders_count, " .
+            "SUM(CASE WHEN payment_status = 'paid' THEN 1 ELSE 0 END) as paid_orders_count, " .
+            "COALESCE(SUM(CASE WHEN payment_status = 'paid' THEN total_inc_gst ELSE 0 END), 0) as total_revenue_inc_gst, " .
+            "COALESCE(SUM(CASE WHEN payment_status = 'paid' THEN subtotal_ex_gst ELSE 0 END), 0) as total_subtotal_ex_gst, " .
+            "COALESCE(SUM(CASE WHEN payment_status = 'paid' THEN gst_amount ELSE 0 END), 0) as total_gst_collected"
+        )->first();
 
-        $totalRevenueIncGst = $paidOrders->sum(fn ($o) => (float) $o->total_inc_gst);
-        $totalSubtotalExGst = $paidOrders->sum(fn ($o) => (float) $o->subtotal_ex_gst);
-        $totalGstCollected = $paidOrders->sum(fn ($o) => (float) $o->gst_amount);
+        $totalRevenueIncGst = (float) ($orderAgg->total_revenue_inc_gst ?? 0);
+        $totalSubtotalExGst = (float) ($orderAgg->total_subtotal_ex_gst ?? 0);
+        $totalGstCollected = (float) ($orderAgg->total_gst_collected ?? 0);
+        $paidOrdersCount = (int) ($orderAgg->paid_orders_count ?? 0);
+        $totalOrdersCount = (int) ($orderAgg->total_orders_count ?? 0);
 
-        // Gateway breakdown
         $gateways = [];
-        foreach ($paidOrders as $o) {
-            foreach ($o->payments as $p) {
-                if ($p->status === 'succeeded' || $p->status === 'paid') {
-                    $gw = strtolower($p->gateway ?: 'other');
-                    if (!isset($gateways[$gw])) {
-                        $gateways[$gw] = ['count' => 0, 'amount' => 0.0];
-                    }
-                    $gateways[$gw]['count']++;
-                    $gateways[$gw]['amount'] += (float) $p->amount;
-                }
-            }
+        $gatewayRows = DB::table('payments')
+            ->join('orders', 'orders.id', '=', 'payments.order_id')
+            ->where('orders.payment_status', 'paid')
+            ->whereIn('payments.status', ['succeeded', 'paid'])
+            ->selectRaw("LOWER(COALESCE(NULLIF(payments.gateway, ''), 'other')) as gw, COUNT(*) as cnt, COALESCE(SUM(payments.amount), 0) as total_amt")
+            ->groupBy('gw')
+            ->get();
+
+        foreach ($gatewayRows as $row) {
+            $gateways[$row->gw] = [
+                'count' => (int) $row->cnt,
+                'amount' => (float) $row->total_amt,
+            ];
         }
 
         $frontendUrl = rtrim(ManualOrderService::getLiveFrontendUrl(), '/');
@@ -167,8 +175,8 @@ class AdminInvoiceController extends Controller
                 'total_revenue_inc_gst' => round($totalRevenueIncGst, 2),
                 'total_subtotal_ex_gst' => round($totalSubtotalExGst, 2),
                 'total_gst_collected' => round($totalGstCollected, 2),
-                'successful_payments_count' => $paidOrders->count(),
-                'total_orders_count' => $allOrders->count(),
+                'successful_payments_count' => $paidOrdersCount,
+                'total_orders_count' => $totalOrdersCount,
                 'gateways' => $gateways,
             ],
             'store_info' => $this->storeInfo,

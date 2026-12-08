@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1\Public\Designer;
 use App\Http\Controllers\Controller;
 use App\Models\DesignAsset;
 use App\Models\DesignAssetCategory;
+use App\Services\Cache\AppCacheService;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 
@@ -58,12 +59,21 @@ class DesignAssetController extends Controller
             $query->orderBy('sort_order', 'asc')->orderBy('created_at', 'desc');
         }
 
-        $assets = $query->paginate($perPage);
+        $cacheKey = 'assets:index:' . json_encode($request->only([
+            'search', 'asset_type', 'font_files', 'category_id', 'per_page', 'sort', 'page',
+        ]));
+
+        $assets = app(AppCacheService::class)->remember(
+            AppCacheService::NS_DESIGN_ASSETS,
+            $cacheKey,
+            300,
+            fn () => $query->paginate($perPage)->toArray()
+        );
 
         return response()->json([
             'success' => true,
             'data' => $assets,
-        ]);
+        ])->header('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
     }
 
     public function show(DesignAsset $asset): JsonResponse
@@ -71,27 +81,41 @@ class DesignAssetController extends Controller
         if (!$asset->is_active) {
             return response()->json(['success' => false, 'message' => 'Asset not found or inactive.'], 404);
         }
-        
-        $asset->load('category');
+
+        $data = app(AppCacheService::class)->remember(
+            AppCacheService::NS_DESIGN_ASSETS,
+            "assets:show:{$asset->id}",
+            300,
+            fn () => $asset->load('category')->toArray()
+        );
+
         return response()->json([
             'success' => true,
-            'data' => $asset,
-        ]);
+            'data' => $data,
+        ])->header('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
     }
 
     public function categories(Request $request): JsonResponse
     {
-        $query = DesignAssetCategory::where('is_active', true);
+        $assetType = (string) $request->input('asset_type', '');
+        $categories = app(AppCacheService::class)->remember(
+            AppCacheService::NS_DESIGN_ASSETS,
+            "assets:categories:{$assetType}",
+            600,
+            function () use ($request) {
+                $query = DesignAssetCategory::where('is_active', true);
 
-        if ($request->has('asset_type')) {
-            $query->where('asset_type', $request->asset_type);
-        }
+                if ($request->has('asset_type')) {
+                    $query->where('asset_type', $request->asset_type);
+                }
 
-        $categories = $query->orderBy('sort_order')->get();
+                return $query->orderBy('sort_order')->get()->toArray();
+            }
+        );
 
         return response()->json([
             'success' => true,
             'data' => $categories,
-        ]);
+        ])->header('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
     }
 }

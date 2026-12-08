@@ -93,9 +93,10 @@ export const ArtworkPreviewModal: React.FC<ArtworkPreviewModalProps> = ({
     }
   }, [isOpen, activePageIndex]);
 
-  // Pre-render high-res print-quality previews for all pages from canvasJson
+  // Render the active page preview first, then hydrate remaining pages sequentially
   useEffect(() => {
     if (!isOpen || !pages) return;
+    let cancelled = false;
 
     const bleed = Math.max(0, Number(dimensions?.bleedPx) || 0);
     const trimW = Math.max(1, Number(dimensions?.widthPx) || 1063);
@@ -103,23 +104,33 @@ export const ArtworkPreviewModal: React.FC<ArtworkPreviewModalProps> = ({
     const totalW = Number(dimensions?.totalWidthPx) || (trimW + bleed * 2);
     const totalH = Number(dimensions?.totalHeightPx) || (trimH + bleed * 2);
 
-    pages.forEach((page, idx) => {
-      // Prioritize full print-quality vector rendering directly from canvas JSON
-      if (page.canvasJson && (page.canvasJson.objects?.length > 0 || page.canvasJson.background)) {
-        void renderCanvasJsonToPrintPreview(page.canvasJson, totalW, totalH, 2.5).then((thumb) => {
-          if (thumb) {
+    const indices = pages.map((_, idx) => idx).sort((a, b) => {
+      if (a === selectedPageIndex) return -1;
+      if (b === selectedPageIndex) return 1;
+      return a - b;
+    });
+
+    (async () => {
+      for (const idx of indices) {
+        if (cancelled) break;
+        const page = pages[idx];
+        if (!page) continue;
+
+        if (page.canvasJson && (page.canvasJson.objects?.length > 0 || page.canvasJson.background)) {
+          const thumb = await renderCanvasJsonToPrintPreview(page.canvasJson, totalW, totalH, 1.5);
+          if (!cancelled && thumb) {
             setResolvedPageThumbs((prev) => ({ ...prev, [idx]: thumb }));
           }
-        });
-      } else if (page.thumbnail) {
-        // Fallback to static thumbnail only if no canvas JSON is available
-        setResolvedPageThumbs((prev) => {
-          if (prev[idx]) return prev;
-          return { ...prev, [idx]: page.thumbnail! };
-        });
+        } else if (page.thumbnail && !cancelled) {
+          setResolvedPageThumbs((prev) => (prev[idx] ? prev : { ...prev, [idx]: page.thumbnail! }));
+        }
       }
-    });
-  }, [isOpen, pages, dimensions]);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, pages, dimensions, selectedPageIndex]);
 
   // Keep the clean active canvas preview synchronized at ultra-sharp print resolution
   useEffect(() => {

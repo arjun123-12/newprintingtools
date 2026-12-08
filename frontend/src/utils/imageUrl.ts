@@ -8,6 +8,22 @@ const API_URL = (
 ).replace(/\/$/, '');
 
 const BACKEND_BASE_URL = API_URL.replace(/\/api\/v1\/?$/, '');
+const R2_PUBLIC_URL = (process.env.NEXT_PUBLIC_R2_PUBLIC_URL || '').replace(/\/$/, '');
+
+function isDirectCorsCdnUrl(value: string): boolean {
+  if (!value.startsWith('http://') && !value.startsWith('https://')) {
+    return false;
+  }
+  try {
+    const parsed = new URL(value);
+    if (R2_PUBLIC_URL && value.startsWith(R2_PUBLIC_URL)) {
+      return true;
+    }
+    return parsed.hostname.endsWith('.r2.dev');
+  } catch {
+    return false;
+  }
+}
 
 function isDataOrBlobUrl(value: string): boolean {
   return value.startsWith('data:') || value.startsWith('blob:');
@@ -62,14 +78,17 @@ export function formatImageUrl(url?: string | null): string {
     try {
       const parsed = new URL(value);
       const backend = new URL(`${BACKEND_BASE_URL}/`);
+      const isLaravelStoragePath = /^\/(?:api\/v1\/)?storage\//i.test(parsed.pathname);
       const shouldUseConfiguredBackend =
-        parsed.hostname === 'localhost' ||
-        parsed.hostname === '127.0.0.1' ||
-        parsed.hostname.includes('erryimprints.com.au') ||
-        parsed.hostname.includes('printecommerce.com.au') ||
-        parsed.origin === backend.origin;
+        parsed.origin === backend.origin ||
+        (isLaravelStoragePath && (
+          parsed.hostname === 'localhost' ||
+          parsed.hostname === '127.0.0.1' ||
+          parsed.hostname.includes('erryimprints.com.au') ||
+          parsed.hostname.includes('printecommerce.com.au')
+        ));
 
-      if (shouldUseConfiguredBackend) {
+      if (shouldUseConfiguredBackend && isLaravelStoragePath) {
         const normalizedPath = normalizeLaravelStoragePath(parsed.pathname);
         return `${BACKEND_BASE_URL}${normalizedPath}${parsed.search}${parsed.hash}`;
       }
@@ -100,6 +119,11 @@ export function getProxiedImageUrl(url?: string | null): string {
 
   const formattedUrl = formatImageUrl(value);
   if (!formattedUrl) return '';
+
+  // Serve Cloudflare R2 / configured CORS CDN assets directly from edge CDN instead of proxying through PHP
+  if (isDirectCorsCdnUrl(formattedUrl)) {
+    return formattedUrl;
+  }
 
   return `${API_URL}/designer/proxy-image?url=${encodeURIComponent(formattedUrl)}`;
 }
@@ -143,10 +167,16 @@ export async function urlToSafeDataUrl(
   } else {
     const formatted = formatImageUrl(trimmed);
 
-    // Proxy first for both backend storage and third-party assets.
-    addCandidate(getProxiedImageUrl(formatted));
-    // Direct loading is retained only for servers that already allow CORS.
-    addCandidate(formatted);
+    if (isDirectCorsCdnUrl(formatted)) {
+      // Load verified CORS-enabled R2 CDN images directly first, falling back to PHP proxy if needed
+      addCandidate(formatted);
+      addCandidate(getProxiedImageUrl(formatted));
+    } else {
+      // Proxy first for backend storage and third-party assets.
+      addCandidate(getProxiedImageUrl(formatted));
+      // Direct loading is retained only for servers that already allow CORS.
+      addCandidate(formatted);
+    }
     addCandidate(trimmed);
   }
 

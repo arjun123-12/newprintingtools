@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1\Designer;
 
 use App\Http\Controllers\Controller;
 use App\Models\CustomerUpload;
+use App\Services\Storage\ObjectStorageService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -28,6 +29,7 @@ class UploadController extends Controller
     {
         $filePath = null;
         $extension = null;
+        $storageUrlTarget = null;
 
         if ($request->hasFile('image')) {
             $file = $request->file('image');
@@ -36,16 +38,16 @@ class UploadController extends Controller
         } elseif ($request->filled('image_url') || $request->filled('url')) {
             $url = (string) ($request->input('image_url') ?: $request->input('url'));
             $parsed = parse_url($url, PHP_URL_PATH);
-            // Accept both the correct public URL and legacy URLs previously
-            // returned as /api/v1/storage/....
-            $relativePath = preg_replace(
+            $relativePath = ltrim(preg_replace(
                 '#^/(?:api/v1/)?storage/#',
                 '',
                 $parsed ?? $url
-            );
-            if (Storage::disk('public')->exists($relativePath)) {
-                $filePath = Storage::disk('public')->path($relativePath);
-                $extension = strtolower(pathinfo($filePath, PATHINFO_EXTENSION));
+            ), '/');
+            $objectStorage = app(ObjectStorageService::class);
+            $readableDisk = $objectStorage->resolveReadableDisk(null, $relativePath);
+            if ($readableDisk) {
+                $storageUrlTarget = ['disk' => $readableDisk, 'key' => $relativePath];
+                $extension = strtolower(pathinfo($relativePath, PATHINFO_EXTENSION));
             } else {
                 return response()->json([
                     'success' => false,
@@ -88,53 +90,65 @@ class UploadController extends Controller
         }
 
         try {
-            $image = new \Imagick();
+            $renderPng = function (string $inputPath): array {
+                $image = new \Imagick();
 
-            // Limit converter resources for untrusted uploads.
-            $image->setResourceLimit(\Imagick::RESOURCETYPE_MEMORY, 256 * 1024 * 1024);
-            $image->setResourceLimit(\Imagick::RESOURCETYPE_MAP, 256 * 1024 * 1024);
-            $image->setResourceLimit(\Imagick::RESOURCETYPE_DISK, 512 * 1024 * 1024);
-            $image->setResolution(300, 300);
+                // Limit converter resources for untrusted uploads.
+                $image->setResourceLimit(\Imagick::RESOURCETYPE_MEMORY, 256 * 1024 * 1024);
+                $image->setResourceLimit(\Imagick::RESOURCETYPE_MAP, 256 * 1024 * 1024);
+                $image->setResourceLimit(\Imagick::RESOURCETYPE_DISK, 512 * 1024 * 1024);
+                $image->setResolution(300, 300);
 
-            // [0] selects the composite/first page from PDF, PSD, AI, EPS or TIFF.
-            $image->readImage($filePath . '[0]');
-            $image->setIteratorIndex(0);
+                // [0] selects the composite/first page from PDF, PSD, AI, EPS or TIFF.
+                $image->readImage($inputPath . '[0]');
+                $image->setIteratorIndex(0);
 
-            // For multi-layer TIFF or artwork, merge layers cleanly
-            if ($image->getNumberImages() > 1) {
-                $image = $image->mergeImageLayers(\Imagick::LAYERMETHOD_COMPOSITE);
-            }
+                // For multi-layer TIFF or artwork, merge layers cleanly
+                if ($image->getNumberImages() > 1) {
+                    $image = $image->mergeImageLayers(\Imagick::LAYERMETHOD_COMPOSITE);
+                }
 
-            // Proper colorspace conversion: CMYK -> sRGB
-            if ($image->getImageColorspace() === \Imagick::COLORSPACE_CMYK) {
-                $image->transformImageColorspace(\Imagick::COLORSPACE_SRGB);
-            } elseif ($image->getImageColorspace() !== \Imagick::COLORSPACE_SRGB) {
-                $image->setImageColorspace(\Imagick::COLORSPACE_SRGB);
-            }
+                // Proper colorspace conversion: CMYK -> sRGB
+                if ($image->getImageColorspace() === \Imagick::COLORSPACE_CMYK) {
+                    $image->transformImageColorspace(\Imagick::COLORSPACE_SRGB);
+                } elseif ($image->getImageColorspace() !== \Imagick::COLORSPACE_SRGB) {
+                    $image->setImageColorspace(\Imagick::COLORSPACE_SRGB);
+                }
 
-            $width = $image->getImageWidth();
-            $height = $image->getImageHeight();
-            $largestDimension = max($width, $height);
+                $width = $image->getImageWidth();
+                $height = $image->getImageHeight();
+                $largestDimension = max($width, $height);
 
-            if ($largestDimension > 6000) {
-                $scale = 6000 / $largestDimension;
-                $image->resizeImage(
-                    max(1, (int) round($width * $scale)),
-                    max(1, (int) round($height * $scale)),
-                    \Imagick::FILTER_LANCZOS,
-                    1
-                );
-            }
+                if ($largestDimension > 6000) {
+                    $scale = 6000 / $largestDimension;
+                    $image->resizeImage(
+                        max(1, (int) round($width * $scale)),
+                        max(1, (int) round($height * $scale)),
+                        \Imagick::FILTER_LANCZOS,
+                        1
+                    );
+                }
 
-            $image->setImageFormat('png32');
-            $image->stripImage();
+                $image->setImageFormat('png32');
+                $image->stripImage();
 
-            $png = $image->getImageBlob();
-            $convertedWidth = $image->getImageWidth();
-            $convertedHeight = $image->getImageHeight();
+                $png = $image->getImageBlob();
+                $convertedWidth = $image->getImageWidth();
+                $convertedHeight = $image->getImageHeight();
 
-            $image->clear();
-            $image->destroy();
+                $image->clear();
+                $image->destroy();
+
+                return [$png, $convertedWidth, $convertedHeight];
+            };
+
+            [$png, $convertedWidth, $convertedHeight] = $storageUrlTarget
+                ? app(ObjectStorageService::class)->withLocalCopy(
+                    $storageUrlTarget['disk'],
+                    $storageUrlTarget['key'],
+                    $renderPng
+                )
+                : $renderPng($filePath);
 
             if ($png === '') {
                 throw new RuntimeException('Image conversion returned an empty file.');
@@ -234,11 +248,19 @@ class UploadController extends Controller
             'source_provider_asset_id' => ['nullable', 'string', 'max:255'],
         ]);
 
-        // Retain original PSD file privately if provided (never exposed via predictable public URL)
+        // Retain original PSD file privately in r2_private (never exposed via predictable public URL)
         if ($request->hasFile('original_psd')) {
             try {
                 $psdFile = $request->file('original_psd');
-                $psdFile->storeAs('designer/private-psd-originals/' . Str::uuid(), Str::uuid() . '.psd', 'local');
+                app(ObjectStorageService::class)->putUploadedFile(
+                    file: $psdFile,
+                    category: ObjectStorageService::CATEGORY_PSD_FILE,
+                    customKey: 'designer/private-psd-originals/' . Str::uuid() . '.psd',
+                    context: [
+                        'user_id' => $request->user()?->id,
+                        'session_id' => $validated['session_id'] ?? null,
+                    ]
+                );
             } catch (\Throwable $e) {
                 Log::warning('Private PSD backup failed: ' . $e->getMessage());
             }
@@ -298,7 +320,17 @@ class UploadController extends Controller
 
                 $pngFilename = Str::uuid() . '.png';
                 $path = 'designer/canvas-images/' . $pngFilename;
-                Storage::disk('public')->put($path, $pngBlob);
+                $stored = app(ObjectStorageService::class)->putContents(
+                    contents: $pngBlob,
+                    category: ObjectStorageService::CATEGORY_CANVAS_IMAGE,
+                    key: $path,
+                    mimeType: 'image/png',
+                    originalName: pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME) . '.png',
+                    context: [
+                        'user_id' => $request->user()?->id,
+                        'session_id' => $validated['session_id'] ?? null,
+                    ]
+                );
 
                 $url = url('/storage/' . ltrim($path, '/'));
 
@@ -307,6 +339,7 @@ class UploadController extends Controller
                     'session_id' => $validated['session_id'] ?? (string) Str::uuid(),
                     'file_name' => pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME) . '.png',
                     'file_path' => $path,
+                    'storage_disk' => $stored->disk,
                     'mime_type' => 'image/png',
                     'size_bytes' => strlen($pngBlob),
                     'width' => $convertedWidth,
@@ -358,9 +391,8 @@ class UploadController extends Controller
         string $processingType,
         string $successMessage
     ): JsonResponse {
-        // Canvas images must always be publicly readable through /storage.
-        // Do not depend on FILESYSTEM_DISK, which may be "local" in production.
-        $disk = 'public';
+        $objectStorage = app(ObjectStorageService::class);
+        $disk = $objectStorage->privateDisk();
         $mimeType = $file->getMimeType()
             ?: $file->getClientMimeType()
             ?: 'application/octet-stream';
@@ -407,23 +439,29 @@ class UploadController extends Controller
         DB::beginTransaction();
 
         try {
-            $storedPath = $file->storeAs(
-                trim($directory, '/'),
-                $fileName,
-                $disk
+            $storedObject = $objectStorage->putUploadedFile(
+                file: $file,
+                category: ObjectStorageService::CATEGORY_CANVAS_IMAGE,
+                customKey: $path,
+                context: [
+                    'disk' => $disk,
+                    'user_id' => $request->user()?->id,
+                    'session_id' => $sessionId,
+                    'metadata' => [
+                        'width' => $width,
+                        'height' => $height,
+                        'processing_type' => $processingType,
+                    ],
+                ]
             );
-
-            if (!$storedPath) {
-                throw new RuntimeException(
-                    'The image file could not be written to storage.'
-                );
-            }
+            $storedPath = $storedObject->object_key;
 
             $upload = CustomerUpload::create([
                 'user_id' => $request->user()?->id,
                 'session_id' => $sessionId,
                 'file_name' => $file->getClientOriginalName(),
                 'file_path' => $path,
+                'storage_disk' => $disk,
                 'mime_type' => $mimeType,
                 'size_bytes' => $file->getSize(),
                 'width' => $width,

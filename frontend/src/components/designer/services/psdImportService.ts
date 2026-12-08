@@ -588,11 +588,14 @@ export async function uploadPsdLayerAssets(
     throw new Error(`PSD layer "${firstImageLayer.name}" has no readable pixels. Re-save the PSD with "Maximize Compatibility" enabled.`);
   }
 
-  const total = blobLayers.length;
+  const layersWithBlobs = blobLayers.filter((layer) => Boolean(layer.imageBlob));
+  const total = layersWithBlobs.length;
   let current = 0;
+  const MAX_CONCURRENCY = 4;
+  let nextIndex = 0;
 
-  for (const layer of blobLayers) {
-    if (!layer.imageBlob) continue;
+  const uploadSingleLayer = async (layer: (typeof layersWithBlobs)[number]): Promise<void> => {
+    if (!layer.imageBlob) return;
 
     const file = new File(
       [layer.imageBlob],
@@ -674,7 +677,19 @@ export async function uploadPsdLayerAssets(
     if (onProgress) {
       onProgress(current, total);
     }
-  }
+  };
+
+  await Promise.all(
+    Array.from({ length: Math.min(MAX_CONCURRENCY, Math.max(1, total)) }, async () => {
+      while (nextIndex < total) {
+        const idx = nextIndex++;
+        const layer = layersWithBlobs[idx];
+        if (layer) {
+          await uploadSingleLayer(layer);
+        }
+      }
+    })
+  );
 
   return document;
 }

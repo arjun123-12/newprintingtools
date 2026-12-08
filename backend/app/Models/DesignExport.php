@@ -27,6 +27,7 @@ class DesignExport extends Model
         'include_normal',
         'include_enhanced',
         'file_path',
+        'storage_disk',
         'file_name',
         'file_size',
         'mime_type',

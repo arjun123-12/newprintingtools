@@ -3,7 +3,6 @@
 import React, { useEffect, useState, use } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import QRCode from 'qrcode';
 import { getStatusStyle, formatStatusLabel } from '@/utils/orderStatus';
 import {
   manualOrderService,
@@ -148,12 +147,12 @@ export default function AdminOrderDetailPage({ params }: PageProps) {
     if (!order || typeof window === 'undefined') return;
     const orderAdminUrl = new URL(`/admin/orders/${encodeURIComponent(order.id)}?scan=1`, window.location.origin).toString();
     let cancelled = false;
-    QRCode.toDataURL(orderAdminUrl, {
+    import('qrcode').then(({ default: QRCode }) => QRCode.toDataURL(orderAdminUrl, {
       errorCorrectionLevel: 'M',
       margin: 2,
       width: 320,
       color: { dark: '#0f172a', light: '#ffffff' },
-    }).then((dataUrl) => {
+    })).then((dataUrl) => {
       if (!cancelled) setOrderQrDataUrl(dataUrl);
     }).catch((qrError) => {
       console.error('Could not generate order QR code:', qrError);
@@ -165,11 +164,11 @@ export default function AdminOrderDetailPage({ params }: PageProps) {
   useEffect(() => {
     if (!order || typeof window === 'undefined') return;
     let cancelled = false;
-    Promise.all(order.items.map(async (item) => {
+    import('qrcode').then(({ default: QRCode }) => Promise.all(order.items.map(async (item) => {
       const itemUrl = new URL(`/admin/orders/${encodeURIComponent(order.id)}?scan=1&itemQr=${encodeURIComponent(item.id)}`, window.location.origin).toString();
       const dataUrl = await QRCode.toDataURL(itemUrl, { errorCorrectionLevel: 'M', margin: 2, width: 280 });
       return [item.id, dataUrl] as const;
-    })).then((entries) => {
+    }))).then((entries) => {
       if (!cancelled) setItemQrDataUrls(Object.fromEntries(entries));
     }).catch((qrError) => console.error('Could not generate product QR codes:', qrError));
     return () => { cancelled = true; };

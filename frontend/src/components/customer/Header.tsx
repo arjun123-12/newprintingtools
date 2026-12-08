@@ -37,6 +37,9 @@ export default function Header() {
 
   useEffect(() => {
     setMounted(true);
+    if (!pathname?.startsWith('/admin') && !pathname?.startsWith('/design')) {
+      void useCartStore.getState().fetchCart();
+    }
     const handleScroll = () => {
       setIsScrolled(window.scrollY > 20);
     };

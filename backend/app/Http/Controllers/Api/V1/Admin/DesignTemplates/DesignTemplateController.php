@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1\Admin\DesignTemplates;
 use App\Http\Controllers\Controller;
 use App\Models\Category;
 use App\Models\DesignTemplate;
+use App\Services\Storage\ObjectStorageService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -215,6 +216,7 @@ class DesignTemplateController extends Controller
             'back_canvas_json' => $validated['back_canvas_json'] ?? null,
             'artwork_config' => $validated['artwork_config'] ?? null,
             'thumbnail_url' => $thumbnailUrl,
+            'storage_disk' => $thumbnailUrl ? app(ObjectStorageService::class)->publicDisk() : null,
 
             // New templates remain hidden until published.
             'is_active' =>
@@ -400,6 +402,7 @@ class DesignTemplateController extends Controller
             }
         }
 
+        $oldThumbnail = $template->thumbnail_url;
         if (
             array_key_exists(
                 'thumbnail_url',
@@ -408,11 +411,19 @@ class DesignTemplateController extends Controller
         ) {
             $validated['thumbnail_url'] =
                 $this->handleThumbnail(
-                    $validated['thumbnail_url']
+                    $validated['thumbnail_url'],
+                    $template->id
                 );
+            if ($validated['thumbnail_url'] && $validated['thumbnail_url'] !== $oldThumbnail) {
+                $validated['storage_disk'] = app(ObjectStorageService::class)->publicDisk();
+            }
         }
 
         $template->update($validated);
+
+        if ($oldThumbnail && $oldThumbnail !== $template->thumbnail_url) {
+            $this->deleteThumbnailUrl($oldThumbnail, $template->storage_disk);
+        }
 
         if ($categoryIds !== null) {
             $template->categories()->sync($categoryIds);
@@ -438,6 +449,7 @@ class DesignTemplateController extends Controller
     public function destroy(
         DesignTemplate $template
     ): JsonResponse {
+        $this->deleteThumbnailUrl($template->thumbnail_url, $template->storage_disk);
         $template->delete();
 
         return response()->json([
@@ -456,6 +468,10 @@ class DesignTemplateController extends Controller
             'ids.*' => ['required', 'string'],
         ]);
 
+        $templates = DesignTemplate::whereIn('id', $validated['ids'])->get();
+        foreach ($templates as $template) {
+            $this->deleteThumbnailUrl($template->thumbnail_url, $template->storage_disk);
+        }
         $count = DesignTemplate::whereIn('id', $validated['ids'])->delete();
 
         return response()->json([
@@ -469,7 +485,8 @@ class DesignTemplateController extends Controller
      * Convert a Base64 thumbnail into a storage file.
      */
     private function handleThumbnail(
-        ?string $thumbnailUrl
+        ?string $thumbnailUrl,
+        ?string $templateId = null
     ): ?string {
         if (empty($thumbnailUrl)) {
             return null;
@@ -535,12 +552,26 @@ class DesignTemplateController extends Controller
             '.' .
             $extension;
 
-        $stored = Storage::disk('public')->put(
-            $path,
-            $binary
-        );
+        $mimeType = match ($extension) {
+            'jpg' => 'image/jpeg',
+            'webp' => 'image/webp',
+            'svg' => 'image/svg+xml',
+            default => 'image/png',
+        };
 
-        if (!$stored) {
+        try {
+            $stored = app(ObjectStorageService::class)->putContents(
+                contents: $binary,
+                category: ObjectStorageService::CATEGORY_TEMPLATE,
+                key: $path,
+                mimeType: $mimeType,
+                originalName: basename($path),
+                context: [
+                    'owner_type' => DesignTemplate::class,
+                    'owner_id' => $templateId,
+                ]
+            );
+        } catch (\Throwable) {
             throw ValidationException::withMessages([
                 'thumbnail_url' => [
                     'The thumbnail could not be stored.',
@@ -548,7 +579,19 @@ class DesignTemplateController extends Controller
             ]);
         }
 
-        return Storage::disk('public')->url($path);
+        return $stored->public_url ?: app(ObjectStorageService::class)->publicUrl($stored->disk, $path);
+    }
+
+    private function deleteThumbnailUrl(?string $thumbnailUrl, ?string $disk = null): void
+    {
+        if (empty($thumbnailUrl)) {
+            return;
+        }
+        $parsedPath = (string) parse_url($thumbnailUrl, PHP_URL_PATH);
+        $relative = ltrim(preg_replace('#^/?(?:api/v1/)?storage/#i', '', $parsedPath), '/');
+        if ($relative !== '' && str_starts_with($relative, 'templates/')) {
+            app(ObjectStorageService::class)->deleteByDiskAndKey($disk, $relative);
+        }
     }
 
     /**

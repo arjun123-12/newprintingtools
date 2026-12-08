@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1\Admin\Designer;
 use App\Http\Controllers\Controller;
 use App\Models\DesignAsset;
 use App\Models\DesignAssetCategory;
+use App\Services\Storage\ObjectStorageService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -187,8 +188,10 @@ class DesignAssetController extends Controller
             )
             : null;
 
+        $storage = app(ObjectStorageService::class);
         $filePath = null;
         $thumbnailPath = null;
+        $storedDisk = $storage->publicDisk();
 
         $fontLock = null;
         try {
@@ -205,18 +208,40 @@ class DesignAssetController extends Controller
                 $uploadedFile = $request->file('file');
                 $ext = strtolower($uploadedFile->getClientOriginalExtension());
                 $dir = $this->getStorageDirectory($validated['asset_type']);
-                if (!empty($ext)) {
-                    $filePath = $uploadedFile->storeAs($dir, \Illuminate\Support\Str::random(40) . '.' . $ext, 'public');
-                } else {
-                    $filePath = $uploadedFile->store($dir, 'public');
-                }
+                $customKey = !empty($ext)
+                    ? $dir . '/' . \Illuminate\Support\Str::random(40) . '.' . $ext
+                    : $dir . '/' . \Illuminate\Support\Str::random(40);
+                $uploadCategory = ($validated['asset_type'] === 'text' && $this->isFontFile($uploadedFile->getClientOriginalName()))
+                    ? ObjectStorageService::CATEGORY_FONT
+                    : ObjectStorageService::CATEGORY_DESIGNER_ASSET;
+                $stored = $storage->putUploadedFile(
+                    file: $uploadedFile,
+                    category: $uploadCategory,
+                    customKey: $customKey,
+                    context: [
+                        'user_id' => $request->user()?->id,
+                        'owner_type' => DesignAsset::class,
+                    ]
+                );
+                $filePath = $stored->object_key;
+                $storedDisk = $stored->disk;
             }
 
             if ($request->hasFile('thumbnail')) {
-                $thumbnailPath = $request->file('thumbnail')->store(
-                    $this->getThumbnailDirectory($validated['asset_type']),
-                    'public'
+                $thumbFile = $request->file('thumbnail');
+                $thumbExt = strtolower($thumbFile->getClientOriginalExtension()) ?: 'png';
+                $thumbKey = $this->getThumbnailDirectory($validated['asset_type']) . '/' . \Illuminate\Support\Str::random(40) . '.' . $thumbExt;
+                $storedThumb = $storage->putUploadedFile(
+                    file: $thumbFile,
+                    category: ObjectStorageService::CATEGORY_DESIGNER_ASSET,
+                    customKey: $thumbKey,
+                    context: [
+                        'user_id' => $request->user()?->id,
+                        'owner_type' => DesignAsset::class,
+                    ]
                 );
+                $thumbnailPath = $storedThumb->object_key;
+                $storedDisk = $storedThumb->disk;
             }
 
             $asset = DesignAsset::create([
@@ -226,13 +251,14 @@ class DesignAssetController extends Controller
                 'asset_type' => $validated['asset_type'],
 
                 'file_path' => $filePath,
+                'storage_disk' => ($filePath || $thumbnailPath) ? $storedDisk : null,
                 'file_url' => $filePath
-                    ? Storage::disk('public')->url($filePath)
+                    ? $storage->publicUrl($storedDisk, $filePath)
                     : null,
 
                 'thumbnail_path' => $thumbnailPath,
                 'thumbnail_url' => $thumbnailPath
-                    ? Storage::disk('public')->url($thumbnailPath)
+                    ? $storage->publicUrl($storedDisk, $thumbnailPath)
                     : null,
 
                 'fabric_json' => $validated['fabric_json'] ?? null,
@@ -416,32 +442,51 @@ class DesignAssetController extends Controller
                 }
             }
 
+            $storage = app(ObjectStorageService::class);
             if ($request->hasFile('file')) {
                 $uploadedFile = $request->file('file');
                 $ext = strtolower($uploadedFile->getClientOriginalExtension());
                 $dir = $this->getStorageDirectory($assetType);
-                if (!empty($ext)) {
-                    $newFilePath = $uploadedFile->storeAs($dir, \Illuminate\Support\Str::random(40) . '.' . $ext, 'public');
-                } else {
-                    $newFilePath = $uploadedFile->store($dir, 'public');
-                }
-
+                $customKey = !empty($ext)
+                    ? $dir . '/' . \Illuminate\Support\Str::random(40) . '.' . $ext
+                    : $dir . '/' . \Illuminate\Support\Str::random(40);
+                $uploadCategory = ($assetType === 'text' && $this->isFontFile($uploadedFile->getClientOriginalName()))
+                    ? ObjectStorageService::CATEGORY_FONT
+                    : ObjectStorageService::CATEGORY_DESIGNER_ASSET;
+                $stored = $storage->putUploadedFile(
+                    file: $uploadedFile,
+                    category: $uploadCategory,
+                    customKey: $customKey,
+                    context: [
+                        'user_id' => $request->user()?->id,
+                        'owner_type' => DesignAsset::class,
+                        'owner_id' => $asset->id,
+                    ]
+                );
+                $newFilePath = $stored->object_key;
                 $validated['file_path'] = $newFilePath;
-                $validated['file_url'] =
-                    Storage::disk('public')->url($newFilePath);
+                $validated['storage_disk'] = $stored->disk;
+                $validated['file_url'] = $stored->public_url;
             }
 
             if ($request->hasFile('thumbnail')) {
-                $newThumbnailPath = $request
-                    ->file('thumbnail')
-                    ->store(
-                        $this->getThumbnailDirectory($assetType),
-                        'public'
-                    );
-
+                $thumbFile = $request->file('thumbnail');
+                $thumbExt = strtolower($thumbFile->getClientOriginalExtension()) ?: 'png';
+                $thumbKey = $this->getThumbnailDirectory($assetType) . '/' . \Illuminate\Support\Str::random(40) . '.' . $thumbExt;
+                $storedThumb = $storage->putUploadedFile(
+                    file: $thumbFile,
+                    category: ObjectStorageService::CATEGORY_DESIGNER_ASSET,
+                    customKey: $thumbKey,
+                    context: [
+                        'user_id' => $request->user()?->id,
+                        'owner_type' => DesignAsset::class,
+                        'owner_id' => $asset->id,
+                    ]
+                );
+                $newThumbnailPath = $storedThumb->object_key;
                 $validated['thumbnail_path'] = $newThumbnailPath;
-                $validated['thumbnail_url'] =
-                    Storage::disk('public')->url($newThumbnailPath);
+                $validated['storage_disk'] = $storedThumb->disk;
+                $validated['thumbnail_url'] = $storedThumb->public_url;
             }
 
             unset($validated['file'], $validated['thumbnail']);
@@ -717,15 +762,12 @@ class DesignAssetController extends Controller
     }
 
     /**
-     * Safely delete a file from public storage.
+     * Safely delete a file from public R2 / local storage.
      */
     private function deleteStoredFile(?string $path): void
     {
-        if (
-            !empty($path) &&
-            Storage::disk('public')->exists($path)
-        ) {
-            Storage::disk('public')->delete($path);
+        if (!empty($path)) {
+            app(ObjectStorageService::class)->deleteByDiskAndKey(null, $path);
         }
     }
 }

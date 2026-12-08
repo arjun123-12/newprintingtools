@@ -12,9 +12,16 @@ export const API_ENDPOINTS = {
   CATEGORIES: '/categories',
   PRICING_CALCULATE: '/pricing/calculate',
 
-  // Artwork & Storage
-  ARTWORK_PRESIGNED_URL: '/artwork/presign-upload',
-  ARTWORK_VERIFY: '/artwork/verify',
+  // Artwork & Storage (Cloudflare R2)
+  ARTWORK_PRESIGNED_URL: '/artworks/presign-upload',
+  ARTWORK_DOWNLOAD_URL: (id: string) => `/artworks/${encodeURIComponent(id)}/download-url`,
+  ARTWORK_VERIFY: '/artworks/verify',
+  STORAGE_PRESIGN_UPLOAD: '/storage-objects/presign-upload',
+  STORAGE_COMPLETE_UPLOAD: '/storage-objects/complete-upload',
+  STORAGE_UPLOAD: '/storage-objects/upload',
+  STORAGE_OBJECT: (id: string) => `/storage-objects/${encodeURIComponent(id)}`,
+  STORAGE_PRESIGN_DOWNLOAD: (id: string) => `/storage-objects/${encodeURIComponent(id)}/presign-download`,
+  STORAGE_REPLACE: (id: string) => `/storage-objects/${encodeURIComponent(id)}/replace`,
 
   // Cart & Checkout
   CART: '/cart',

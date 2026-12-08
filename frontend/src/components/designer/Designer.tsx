@@ -29,15 +29,6 @@ import { DesignerBottomBar } from './DesignerBottomBar';
 import { designerService } from './services/designerService';
 import { manualOrderService } from '@/services/admin/manualOrderService';
 import {
-  collectFabricObjectsRecursively,
-  rasterizeHollowTextForExport,
-  rasterizeFramesForVectorPdf,
-  processCroppedElementsForSvgExport,
-  embedFontsInSvgDefs,
-  preserveHollowTextInSvg,
-  normalizeSvgStrokeWeightsForPdf,
-} from './utils/svgExportHelpers';
-import {
   getArtworkExportGeometry,
   getArtworkExportBounds,
   injectVisibleTrimLineInSvg,
@@ -45,12 +36,28 @@ import {
 } from './utils/exportGeometry';
 import { PreflightReport } from './utils/preflightCheck';
 import { FloatingDrawToolbar } from './toolbar/FloatingDrawToolbar';
-import { ArtworkPreviewModal } from './controls/ArtworkPreviewModal';
-import { CustomBannerSizeModal } from './controls/CustomBannerSizeModal';
-import { ResizeDesignModal } from './controls/ResizeDesignModal';
-import { AddToCartModal } from './controls/AddToCartModal';
-import { TemplatePreviewDrawer } from '@/components/customer/TemplatePreviewDrawer';
 import { PageManagerTray, PageData } from './controls/PageManagerTray';
+
+const ArtworkPreviewModal = dynamic(
+  () => import('./controls/ArtworkPreviewModal').then((m) => m.ArtworkPreviewModal),
+  { ssr: false }
+);
+const CustomBannerSizeModal = dynamic(
+  () => import('./controls/CustomBannerSizeModal').then((m) => m.CustomBannerSizeModal),
+  { ssr: false }
+);
+const ResizeDesignModal = dynamic(
+  () => import('./controls/ResizeDesignModal').then((m) => m.ResizeDesignModal),
+  { ssr: false }
+);
+const AddToCartModal = dynamic(
+  () => import('./controls/AddToCartModal').then((m) => m.AddToCartModal),
+  { ssr: false }
+);
+const TemplatePreviewDrawer = dynamic(
+  () => import('@/components/customer/TemplatePreviewDrawer').then((m) => m.TemplatePreviewDrawer),
+  { ssr: false }
+);
 import {
   updateTemplateDesign,
 } from '@/services/designTemplateService';
@@ -2511,6 +2518,16 @@ export default function Designer({
     if (!manager) return;
     const canvas = manager.getCanvas();
     if (!canvas) return;
+
+    const {
+      collectFabricObjectsRecursively,
+      rasterizeHollowTextForExport,
+      rasterizeFramesForVectorPdf,
+      processCroppedElementsForSvgExport,
+      embedFontsInSvgDefs,
+      preserveHollowTextInSvg,
+      normalizeSvgStrokeWeightsForPdf,
+    } = await import('./utils/svgExportHelpers');
 
     const wasGuidesVisible = manager.getGuidesVisible();
     const prevZoom = manager.getZoom();

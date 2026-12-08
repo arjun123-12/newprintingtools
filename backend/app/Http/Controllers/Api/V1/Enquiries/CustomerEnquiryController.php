@@ -9,6 +9,7 @@ use App\Models\CustomerEnquiry;
 use App\Models\CustomerEnquiryMessage;
 use App\Services\AI\AiSupportChatService;
 use App\Services\Notification\OrderNotificationService;
+use App\Services\Storage\ObjectStorageService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -27,22 +28,25 @@ class CustomerEnquiryController extends Controller
 
         $reference = CustomerEnquiry::generateReference();
         $storedAttachment = null;
+        $storedAttachmentDisk = null;
         $attachmentOriginalName = null;
         $attachmentMime = null;
         $attachmentSize = null;
 
         if ($request->hasFile('attachment')) {
             $file = $request->file('attachment');
-            $extension = strtolower($file->getClientOriginalExtension());
-            $filename = Str::uuid() . ($extension ? '.' . $extension : '');
-            $path = $file->storeAs('enquiries/' . $reference, $filename, 'public');
-
-            if ($path) {
-                $storedAttachment = $path;
-                $attachmentOriginalName = $file->getClientOriginalName();
-                $attachmentMime = $file->getMimeType();
-                $attachmentSize = $file->getSize();
-            }
+            $stored = app(ObjectStorageService::class)->putUploadedFile(
+                file: $file,
+                category: ObjectStorageService::CATEGORY_ENQUIRY_ATTACHMENT,
+                context: [
+                    'scope' => $reference,
+                ]
+            );
+            $storedAttachment = $stored->object_key;
+            $storedAttachmentDisk = $stored->disk;
+            $attachmentOriginalName = $file->getClientOriginalName();
+            $attachmentMime = $file->getMimeType();
+            $attachmentSize = $file->getSize();
         }
 
         // Parse specifications if stringified JSON
@@ -67,6 +71,7 @@ class CustomerEnquiryController extends Controller
             'additional_requirements' => isset($validated['additional_requirements']) ? strip_tags(trim($validated['additional_requirements'])) : null,
             'source_url' => isset($validated['source_url']) ? filter_var($validated['source_url'], FILTER_SANITIZE_URL) : null,
             'attachment_path' => $storedAttachment,
+            'attachment_disk' => $storedAttachmentDisk,
             'attachment_original_name' => $attachmentOriginalName,
             'attachment_mime_type' => $attachmentMime,
             'attachment_size_bytes' => $attachmentSize,
@@ -271,14 +276,15 @@ class CustomerEnquiryController extends Controller
             ], 404);
         }
 
+        $objectStorage = app(ObjectStorageService::class);
         if ($enquiry->attachment_path) {
-            Storage::disk('public')->delete($enquiry->attachment_path);
+            $objectStorage->deleteByDiskAndKey($enquiry->attachment_disk, $enquiry->attachment_path);
         }
 
         // Also clean up any message attachments
         foreach ($enquiry->messages as $msg) {
             if ($msg->attachment_path) {
-                Storage::disk('public')->delete($msg->attachment_path);
+                $objectStorage->deleteByDiskAndKey($msg->attachment_disk, $msg->attachment_path);
             }
         }
 
@@ -337,22 +343,28 @@ class CustomerEnquiryController extends Controller
         ]);
 
         $storedAttachment = null;
+        $storedAttachmentDisk = null;
         $attachmentOriginalName = null;
         $attachmentMime = null;
         $attachmentSize = null;
 
         if ($request->hasFile('attachment')) {
             $file = $request->file('attachment');
-            $extension = strtolower($file->getClientOriginalExtension());
-            $filename = Str::uuid() . ($extension ? '.' . $extension : '');
-            $path = $file->storeAs('enquiries/' . $enquiry->reference . '/staff', $filename, 'public');
-
-            if ($path) {
-                $storedAttachment = $path;
-                $attachmentOriginalName = $file->getClientOriginalName();
-                $attachmentMime = $file->getMimeType();
-                $attachmentSize = $file->getSize();
-            }
+            $stored = app(ObjectStorageService::class)->putUploadedFile(
+                file: $file,
+                category: ObjectStorageService::CATEGORY_ENQUIRY_ATTACHMENT,
+                context: [
+                    'user_id' => $request->user()?->id,
+                    'owner_type' => CustomerEnquiry::class,
+                    'owner_id' => (string) $enquiry->id,
+                    'scope' => $enquiry->reference . '/staff',
+                ]
+            );
+            $storedAttachment = $stored->object_key;
+            $storedAttachmentDisk = $stored->disk;
+            $attachmentOriginalName = $file->getClientOriginalName();
+            $attachmentMime = $file->getMimeType();
+            $attachmentSize = $file->getSize();
         }
 
         $user = $request->user();
@@ -365,6 +377,7 @@ class CustomerEnquiryController extends Controller
             'sender_id' => $user?->id,
             'message' => trim($validated['message'] ?? ''),
             'attachment_path' => $storedAttachment,
+            'attachment_disk' => $storedAttachmentDisk,
             'attachment_original_name' => $attachmentOriginalName,
             'attachment_mime_type' => $attachmentMime,
             'attachment_size_bytes' => $attachmentSize,
@@ -472,22 +485,27 @@ class CustomerEnquiryController extends Controller
         ]);
 
         $storedAttachment = null;
+        $storedAttachmentDisk = null;
         $attachmentOriginalName = null;
         $attachmentMime = null;
         $attachmentSize = null;
 
         if ($request->hasFile('attachment')) {
             $file = $request->file('attachment');
-            $extension = strtolower($file->getClientOriginalExtension());
-            $filename = Str::uuid() . ($extension ? '.' . $extension : '');
-            $path = $file->storeAs('enquiries/' . $enquiry->reference . '/customer', $filename, 'public');
-
-            if ($path) {
-                $storedAttachment = $path;
-                $attachmentOriginalName = $file->getClientOriginalName();
-                $attachmentMime = $file->getMimeType();
-                $attachmentSize = $file->getSize();
-            }
+            $stored = app(ObjectStorageService::class)->putUploadedFile(
+                file: $file,
+                category: ObjectStorageService::CATEGORY_ENQUIRY_ATTACHMENT,
+                context: [
+                    'owner_type' => CustomerEnquiry::class,
+                    'owner_id' => (string) $enquiry->id,
+                    'scope' => $enquiry->reference . '/customer',
+                ]
+            );
+            $storedAttachment = $stored->object_key;
+            $storedAttachmentDisk = $stored->disk;
+            $attachmentOriginalName = $file->getClientOriginalName();
+            $attachmentMime = $file->getMimeType();
+            $attachmentSize = $file->getSize();
         }
 
         // 1. Save customer reply in database first
@@ -496,6 +514,7 @@ class CustomerEnquiryController extends Controller
             'sender_name' => $enquiry->name,
             'message' => trim($validated['message'] ?? ''),
             'attachment_path' => $storedAttachment,
+            'attachment_disk' => $storedAttachmentDisk,
             'attachment_original_name' => $attachmentOriginalName,
             'attachment_mime_type' => $attachmentMime,
             'attachment_size_bytes' => $attachmentSize,

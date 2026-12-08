@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Api\V1\Designer;
 use App\Http\Controllers\Controller;
 use App\Models\DesignTemplate;
 use App\Models\Product;
+use App\Services\Cache\AppCacheService;
+use App\Services\Storage\ObjectStorageService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -16,56 +18,73 @@ class DesignerController extends Controller
      */
     public function templates(Request $request, ?string $productId = null): JsonResponse
     {
-        $query = DesignTemplate::query()->where('is_active', true);
+        $summary = $request->boolean('summary');
+        $cacheKey = 'templates:list:' . json_encode(['product' => $productId ?? '', 'summary' => $summary]);
 
-        if (!empty($productId) && $productId !== 'all' && $productId !== 'default' && $productId !== 'general') {
-            $product = Product::query()
-                ->where('id', $productId)
-                ->orWhere('slug', $productId)
-                ->first();
+        $payload = app(AppCacheService::class)->remember(
+            AppCacheService::NS_TEMPLATES,
+            $cacheKey,
+            300,
+            function () use ($productId, $summary) {
+                $query = DesignTemplate::query()->where('is_active', true);
 
-            if (!$product) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Product not found.',
-                ], 404);
+                if (!empty($productId) && $productId !== 'all' && $productId !== 'default' && $productId !== 'general') {
+                    $product = Product::query()
+                        ->select('id')
+                        ->where('id', $productId)
+                        ->orWhere('slug', $productId)
+                        ->first();
+
+                    if (!$product) {
+                        return ['not_found' => true];
+                    }
+
+                    $query->where('product_id', $product->id);
+                }
+
+                if ($summary) {
+                    $templates = $query->latest()->get([
+                        'id', 'product_id', 'name', 'category', 'width_mm', 'height_mm',
+                        'bleed_mm', 'safe_area_mm', 'artwork_config', 'thumbnail_url',
+                    ])->map(function (DesignTemplate $template) {
+                        $config = $template->artwork_config ?? [];
+                        $config['width'] = $config['width'] ?? (float) $template->width_mm;
+                        $config['height'] = $config['height'] ?? (float) $template->height_mm;
+                        $config['bleed'] = $config['bleed'] ?? (float) $template->bleed_mm;
+                        $config['safe_area'] = $config['safe_area'] ?? (float) $template->safe_area_mm;
+
+                        return [
+                            'id' => $template->id,
+                            'product_id' => $template->product_id,
+                            'name' => $template->name,
+                            'category' => $template->category,
+                            'artwork_config' => $config,
+                            'thumbnail_url' => $template->thumbnail_url,
+                        ];
+                    })->values()->all();
+                } else {
+                    $templates = $query->with([
+                        'product:id,name,slug,print_sides,width_mm,height_mm,margin_mm,bleed_mm,safe_area_mm,print_layout,artwork_module',
+                        'pages.productSide',
+                        'categories:id,name,slug',
+                    ])->latest()->get()->toArray();
+                }
+
+                return ['not_found' => false, 'data' => $templates];
             }
+        );
 
-            $query->where('product_id', $product->id);
-        }
-
-        if ($request->boolean('summary')) {
-            $templates = $query->latest()->get([
-                'id', 'product_id', 'name', 'category', 'width_mm', 'height_mm',
-                'bleed_mm', 'safe_area_mm', 'artwork_config', 'thumbnail_url',
-            ])->map(function (DesignTemplate $template) {
-                $config = $template->artwork_config ?? [];
-                $config['width'] = $config['width'] ?? (float) $template->width_mm;
-                $config['height'] = $config['height'] ?? (float) $template->height_mm;
-                $config['bleed'] = $config['bleed'] ?? (float) $template->bleed_mm;
-                $config['safe_area'] = $config['safe_area'] ?? (float) $template->safe_area_mm;
-
-                return [
-                    'id' => $template->id,
-                    'product_id' => $template->product_id,
-                    'name' => $template->name,
-                    'category' => $template->category,
-                    'artwork_config' => $config,
-                    'thumbnail_url' => $template->thumbnail_url,
-                ];
-            })->values();
-        } else {
-            $templates = $query->with([
-                'product:id,name,slug,print_sides,width_mm,height_mm,margin_mm,bleed_mm,safe_area_mm,print_layout,artwork_module',
-                'pages.productSide',
-                'categories:id,name,slug',
-            ])->latest()->get();
+        if (!empty($payload['not_found'])) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Product not found.',
+            ], 404);
         }
 
         return response()->json([
             'success' => true,
-            'data' => $templates,
-        ]);
+            'data' => $payload['data'],
+        ])->header('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
     }
 
     public function gallery(Request $request): JsonResponse
@@ -77,80 +96,90 @@ class DesignerController extends Controller
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:48'],
         ]);
 
-        $category = mb_strtolower(explode(' ', $filters['category'] ?? '')[0]);
-        $search = mb_strtolower($filters['search'] ?? '');
-        $categoryProduct = null;
+        $cacheKey = 'templates:gallery:' . json_encode($filters);
+        $data = app(AppCacheService::class)->remember(
+            AppCacheService::NS_TEMPLATES,
+            $cacheKey,
+            300,
+            function () use ($filters) {
+                $category = mb_strtolower(explode(' ', $filters['category'] ?? '')[0]);
+                $search = mb_strtolower($filters['search'] ?? '');
+                $categoryProduct = null;
 
-        if ($category !== '') {
-            // Match the gallery's existing category-to-product selection order.
-            $categoryProduct = Product::query()
-                ->select('id', 'name', 'category_id')
-                ->with(['category:id,name', 'categories:id,name'])
-                ->latest()
-                ->get()
-                ->first(function (Product $product) use ($category): bool {
-                    $categoryName = $product->category?->name ?? $product->categories->first()?->name ?? 'Uncategorized';
+                if ($category !== '') {
+                    $escapedCat = strtr($category, ['!' => '!!', '%' => '!%', '_' => '!_']);
+                    $likeCat = "%{$escapedCat}%";
+                    $categoryProduct = Product::query()
+                        ->select('id', 'name', 'category_id')
+                        ->where(function ($q) use ($likeCat) {
+                            $q->whereRaw("LOWER(name) LIKE ? ESCAPE '!'", [$likeCat])
+                                ->orWhereHas('category', fn ($cq) => $cq->whereRaw("LOWER(name) LIKE ? ESCAPE '!'", [$likeCat]))
+                                ->orWhereHas('categories', fn ($cq) => $cq->whereRaw("LOWER(name) LIKE ? ESCAPE '!'", [$likeCat]));
+                        })
+                        ->latest()
+                        ->first();
+                }
 
-                    return str_contains(mb_strtolower("$product->name $categoryName"), $category);
-                });
-        }
+                $query = DesignTemplate::query()
+                    ->join('products', 'products.id', '=', 'design_templates.product_id')
+                    ->whereNull('products.deleted_at')
+                    ->where('design_templates.is_active', true);
 
-        $query = DesignTemplate::query()
-            ->join('products', 'products.id', '=', 'design_templates.product_id')
-            ->whereNull('products.deleted_at')
-            ->where('design_templates.is_active', true);
+                if ($categoryProduct) {
+                    $query->where('design_templates.product_id', $categoryProduct->id);
+                }
 
-        if ($categoryProduct) {
-            $query->where('design_templates.product_id', $categoryProduct->id);
-        }
+                $nameExpression = "LOWER(CONCAT(design_templates.name, ' ', products.name))";
+                $terms = array_filter([$categoryProduct ? '' : $category, $search], fn (string $term) => $term !== '');
+                foreach ($terms as $term) {
+                    $escaped = strtr($term, ['!' => '!!', '%' => '!%', '_' => '!_']);
+                    $query->whereRaw("$nameExpression LIKE ? ESCAPE '!'", ["%$escaped%"]);
+                }
 
-        $nameExpression = "LOWER(CONCAT(design_templates.name, ' ', products.name))";
-        $terms = array_filter([$categoryProduct ? '' : $category, $search], fn (string $term) => $term !== '');
-        foreach ($terms as $term) {
-            $escaped = strtr($term, ['!' => '!!', '%' => '!%', '_' => '!_']);
-            $query->whereRaw("$nameExpression LIKE ? ESCAPE '!'", ["%$escaped%"]);
-        }
+                $page = $query
+                    ->orderByDesc('products.created_at')
+                    ->orderBy('products.id')
+                    ->orderByDesc('design_templates.created_at')
+                    ->orderBy('design_templates.id')
+                    ->simplePaginate($filters['per_page'] ?? 24, [
+                        'design_templates.id',
+                        'design_templates.product_id',
+                        'design_templates.name',
+                        'design_templates.thumbnail_url',
+                        'design_templates.width_mm',
+                        'design_templates.height_mm',
+                        'design_templates.artwork_config',
+                        'products.name as gallery_product_name',
+                    ]);
 
-        $page = $query
-            ->orderByDesc('products.created_at')
-            ->orderBy('products.id')
-            ->orderByDesc('design_templates.created_at')
-            ->orderBy('design_templates.id')
-            ->simplePaginate($filters['per_page'] ?? 24, [
-                'design_templates.id',
-                'design_templates.product_id',
-                'design_templates.name',
-                'design_templates.thumbnail_url',
-                'design_templates.width_mm',
-                'design_templates.height_mm',
-                'design_templates.artwork_config',
-                'products.name as gallery_product_name',
-            ]);
+                return [
+                    'items' => $page->getCollection()->map(function (DesignTemplate $template): array {
+                        $config = $template->artwork_config ?? [];
+
+                        return [
+                            'template' => [
+                                'id' => $template->id,
+                                'name' => $template->name,
+                                'thumbnail_url' => $template->thumbnail_url,
+                                'artwork_config' => [
+                                    'width' => $config['width'] ?? (float) $template->width_mm,
+                                    'height' => $config['height'] ?? (float) $template->height_mm,
+                                    'unit' => $config['unit'] ?? 'mm',
+                                ],
+                            ],
+                            'product' => ['id' => $template->product_id, 'name' => $template->gallery_product_name],
+                        ];
+                    })->values()->all(),
+                    'category_product' => $categoryProduct?->only(['id', 'name']),
+                    'next_page' => $page->hasMorePages() ? $page->currentPage() + 1 : null,
+                ];
+            }
+        );
 
         return response()->json([
             'success' => true,
-            'data' => [
-                'items' => $page->getCollection()->map(function (DesignTemplate $template): array {
-                    $config = $template->artwork_config ?? [];
-
-                    return [
-                        'template' => [
-                            'id' => $template->id,
-                            'name' => $template->name,
-                            'thumbnail_url' => $template->thumbnail_url,
-                            'artwork_config' => [
-                                'width' => $config['width'] ?? (float) $template->width_mm,
-                                'height' => $config['height'] ?? (float) $template->height_mm,
-                                'unit' => $config['unit'] ?? 'mm',
-                            ],
-                        ],
-                        'product' => ['id' => $template->product_id, 'name' => $template->gallery_product_name],
-                    ];
-                })->values(),
-                'category_product' => $categoryProduct?->only(['id', 'name']),
-                'next_page' => $page->hasMorePages() ? $page->currentPage() + 1 : null,
-            ],
-        ]);
+            'data' => $data,
+        ])->header('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
     }
 
     /**
@@ -158,28 +187,36 @@ class DesignerController extends Controller
      */
     public function showTemplate(string $productId, string $templateId): JsonResponse
     {
-        $templateQuery = DesignTemplate::query()
-            ->where('id', $templateId)
-            ->where('is_active', true);
+        $template = app(AppCacheService::class)->remember(
+            AppCacheService::NS_TEMPLATES,
+            "templates:show:{$productId}:{$templateId}",
+            300,
+            function () use ($productId, $templateId) {
+                $templateQuery = DesignTemplate::query()
+                    ->where('id', $templateId)
+                    ->where('is_active', true);
 
-        if (!empty($productId) && !in_array($productId, ['default', 'standalone', 'all', 'general'], true)) {
-            $product = Product::query()
-                ->where('id', $productId)
-                ->orWhere('slug', $productId)
-                ->first();
+                if (!empty($productId) && !in_array($productId, ['default', 'standalone', 'all', 'general'], true)) {
+                    $product = Product::query()
+                        ->select('id')
+                        ->where('id', $productId)
+                        ->orWhere('slug', $productId)
+                        ->first();
 
-            if ($product) {
-                $templateQuery->where(function ($q) use ($product) {
-                    $q->where('product_id', $product->id)->orWhereNull('product_id');
-                });
+                    if ($product) {
+                        $templateQuery->where(function ($q) use ($product) {
+                            $q->where('product_id', $product->id)->orWhereNull('product_id');
+                        });
+                    }
+                }
+
+                return $templateQuery->with([
+                    'product:id,name,slug,print_sides,width_mm,height_mm,margin_mm,bleed_mm,safe_area_mm,print_layout,artwork_module',
+                    'pages.productSide',
+                    'categories:id,name,slug',
+                ])->first()?->toArray();
             }
-        }
-
-        $template = $templateQuery->with([
-            'product:id,name,slug,print_sides,width_mm,height_mm,margin_mm,bleed_mm,safe_area_mm,print_layout,artwork_module',
-            'pages.productSide',
-            'categories:id,name,slug',
-        ])->first();
+        );
 
         if (!$template) {
             return response()->json([
@@ -191,7 +228,7 @@ class DesignerController extends Controller
         return response()->json([
             'success' => true,
             'data' => $template,
-        ]);
+        ])->header('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
     }
 
     /**
@@ -232,9 +269,10 @@ class DesignerController extends Controller
         }
 
         $relativePath = 'designer/removed-backgrounds/' . $decodedFilename;
-        $disk = Storage::disk('public');
+        $objectStorage = app(ObjectStorageService::class);
+        $resolvedDisk = $objectStorage->resolveReadableDisk(null, $relativePath, false);
 
-        if (!$disk->exists($relativePath)) {
+        if (!$resolvedDisk) {
             return response()->json([
                 'success' => false,
                 'message' => 'Removed background image not found.',
@@ -248,12 +286,14 @@ class DesignerController extends Controller
             default => 'application/octet-stream',
         };
 
-        return $disk->response($relativePath, null, [
-            'Content-Type' => $mimeType,
-            'Cache-Control' => 'public, max-age=86400, immutable',
-            'Cross-Origin-Resource-Policy' => 'cross-origin',
-            'X-Content-Type-Options' => 'nosniff',
-        ]);
+        return $objectStorage->streamResponse(
+            disk: $resolvedDisk,
+            key: $relativePath,
+            mimeType: $mimeType,
+            downloadFilename: $decodedFilename,
+            inline: true,
+            cors: true
+        );
     }
 
     public function serveStorage(string $path)
@@ -270,6 +310,29 @@ class DesignerController extends Controller
 
         $cleanPath = ltrim(preg_replace('#^(storage/|storage/app/public/|public/storage/)?#i', '', trim($rawPath)), '/');
 
+        // Block strictly private archival/export paths from unauthenticated public serving
+        $lowerClean = strtolower($cleanPath);
+        $blockedPrefixes = [
+            'exports/',
+            'saved-designs/',
+            'artworks/versions/',
+            'designer/private-psd-originals/',
+            'psd/',
+            'orders/',
+            'print-ready/',
+            'client-briefs/',
+            'enquiries/',
+            'web-projects/',
+        ];
+        foreach ($blockedPrefixes as $blocked) {
+            if (str_starts_with($lowerClean, $blocked)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'This private asset requires an authenticated signed URL.',
+                ], 403);
+            }
+        }
+
         // Only expose permitted designer/product storage directories
         $topDir = explode('/', $cleanPath)[0] ?? '';
         $allowedDirectories = [
@@ -277,6 +340,11 @@ class DesignerController extends Controller
             'templates',
             'artworks',
             'products',
+            'categories',
+            'banners',
+            'fonts',
+            'proofs',
+            'images',
             'uploads',
         ];
 
@@ -287,9 +355,15 @@ class DesignerController extends Controller
             ], 403);
         }
 
-        $disk = Storage::disk('public');
+        $objectStorage = app(ObjectStorageService::class);
+        $preferPublic = !str_starts_with($lowerClean, 'designer/canvas-images/')
+            && !str_starts_with($lowerClean, 'designer/psd-assets/')
+            && !str_starts_with($lowerClean, 'designer/processed/')
+            && !str_starts_with($lowerClean, 'images/');
 
-        if (!$disk->exists($cleanPath)) {
+        $resolvedDisk = $objectStorage->resolveReadableDisk(null, $cleanPath, $preferPublic);
+
+        if (!$resolvedDisk) {
             return response()->json([
                 'success' => false,
                 'message' => 'Storage asset not found.',
@@ -305,18 +379,21 @@ class DesignerController extends Controller
             'gif' => 'image/gif',
             'pdf' => 'application/pdf',
             'tif', 'tiff' => 'image/tiff',
-            default => $disk->mimeType($cleanPath) ?: 'application/octet-stream',
+            'woff2' => 'font/woff2',
+            'woff' => 'font/woff',
+            'ttf' => 'font/ttf',
+            'otf' => 'font/otf',
+            default => Storage::disk($resolvedDisk)->mimeType($cleanPath) ?: 'application/octet-stream',
         };
 
-        return $disk->response($cleanPath, null, [
-            'Content-Type' => $mimeType,
-            'Access-Control-Allow-Origin' => '*',
-            'Access-Control-Allow-Methods' => 'GET, HEAD, OPTIONS',
-            'Access-Control-Allow-Headers' => '*',
-            'Cross-Origin-Resource-Policy' => 'cross-origin',
-            'Cross-Origin-Embedder-Policy' => 'unsafe-none',
-            'Cache-Control' => 'public, max-age=86400',
-        ]);
+        return $objectStorage->streamResponse(
+            disk: $resolvedDisk,
+            key: $cleanPath,
+            mimeType: $mimeType,
+            downloadFilename: basename($cleanPath),
+            inline: true,
+            cors: true
+        );
     }
 
     /**
@@ -335,20 +412,32 @@ class DesignerController extends Controller
             ], 400);
         }
 
-        // 1. Direct local storage path or URL
+        // 1. Direct local / R2 storage path or URL
         if (
             str_starts_with($target, '/') ||
             str_starts_with($target, 'storage/') ||
             str_starts_with($target, 'products/') ||
-            preg_match('#^https?://(localhost|127\.0\.0\.1)(:\d+)?/storage/(.+)$#i', $target, $localMatches)
+            preg_match('#^https?://(localhost|127\.0\.0\.1)(:\d+)?/(?:api/v1/)?storage/(.+)$#i', $target, $localMatches)
         ) {
             $storageRelative = isset($localMatches[3])
                 ? $localMatches[3]
-                : preg_replace('#^/?(storage/|storage/app/public/|public/storage/)?#i', '', $target);
+                : preg_replace('#^/?(?:(?:api/v1/)?storage/(?:app/public/)?|public/storage/)?#i', '', $target);
+
+            $relative = ltrim(rawurldecode((string) $storageRelative), '/');
+
+            if (str_contains($relative, '..') || str_contains($relative, "\0") || str_contains($relative, '\\')) {
+                return response()->json(['success' => false, 'message' => 'Invalid asset path.'], 403);
+            }
+
+            $lowerRelative = strtolower($relative);
+            foreach (['exports/', 'saved-designs/', 'artworks/versions/', 'designer/private-psd-originals/', 'psd/', 'orders/', 'print-ready/', 'client-briefs/', 'enquiries/', 'web-projects/'] as $blocked) {
+                if (str_starts_with($lowerRelative, $blocked)) {
+                    return response()->json(['success' => false, 'message' => 'This private asset cannot be proxied.'], 403);
+                }
+            }
 
             $publicRoot = realpath(storage_path('app/public'));
-            $relative = ltrim(rawurldecode($storageRelative), '/');
-            $localFilePath = $publicRoot && !str_contains($relative, "\0")
+            $localFilePath = $publicRoot && $relative !== ''
                 ? realpath($publicRoot . DIRECTORY_SEPARATOR . $relative)
                 : false;
 
@@ -385,6 +474,36 @@ class DesignerController extends Controller
                     'Cache-Control' => 'public, max-age=86400',
                 ]);
             }
+
+            // R2 / faked / legacy Laravel disk fallback for stored relative paths
+            $objectStorage = app(ObjectStorageService::class);
+            $preferPublic = !str_starts_with($lowerRelative, 'designer/canvas-images/')
+                && !str_starts_with($lowerRelative, 'designer/psd-assets/')
+                && !str_starts_with($lowerRelative, 'designer/processed/')
+                && !str_starts_with($lowerRelative, 'images/');
+            $resolvedDisk = $objectStorage->resolveReadableDisk(null, $relative, $preferPublic);
+            if ($resolvedDisk && $resolvedDisk !== 'local') {
+                $ext = strtolower(pathinfo($relative, PATHINFO_EXTENSION));
+                $fontMimes = [
+                    'otf' => 'font/otf',
+                    'ttf' => 'font/ttf',
+                    'woff' => 'font/woff',
+                    'woff2' => 'font/woff2',
+                    'svg' => 'image/svg+xml',
+                ];
+                $mimeType = $fontMimes[$ext] ?? (Storage::disk($resolvedDisk)->mimeType($relative) ?: 'image/png');
+                if (!$this->isProxyAssetType($mimeType)) {
+                    return response()->json(['success' => false, 'message' => 'Unsupported asset type.'], 415);
+                }
+                return $objectStorage->streamResponse(
+                    disk: $resolvedDisk,
+                    key: $relative,
+                    mimeType: $mimeType,
+                    downloadFilename: basename($relative),
+                    inline: true,
+                    cors: true
+                );
+            }
         }
 
         // 2. Validate URL domain against allowed artwork & storage origins
@@ -402,6 +521,8 @@ class DesignerController extends Controller
             'printecommerce.com.au',
             parse_url(config('app.url', ''), PHP_URL_HOST),
             parse_url(config('filesystems.disks.r2.url', ''), PHP_URL_HOST),
+            parse_url(config('filesystems.disks.r2_public.url', ''), PHP_URL_HOST),
+            parse_url(config('filesystems.disks.r2_private.endpoint', ''), PHP_URL_HOST),
             parse_url(config('filesystems.disks.s3.url', ''), PHP_URL_HOST),
             // Trusted stock-image providers. The boundary-safe suffix check
             // below also permits their CDN subdomains, such as

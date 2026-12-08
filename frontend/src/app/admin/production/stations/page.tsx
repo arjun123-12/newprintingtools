@@ -2,8 +2,6 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import QRCode from 'qrcode';
-import { BrowserQRCodeReader } from '@zxing/browser';
 import { AlertTriangle, ArrowLeft, Check, Download, Pencil, Printer, QrCode, RefreshCw, ScanLine, Search, ShieldCheck, Video, VideoOff } from 'lucide-react';
 import { manualOrderService } from '@/services/admin/manualOrderService';
 import { formatImageUrl } from '@/utils/imageUrl';
@@ -128,14 +126,15 @@ export default function ProductionStationsPage() {
   useEffect(() => {
     if (station || typeof window === 'undefined') return;
     let cancelled = false;
-    Promise.all(STATIONS.map(async (item) => {
-      const url = new URL(`/admin/production/stations?stage=${encodeURIComponent(item.key)}`, window.location.origin).toString();
-      const dataUrl = await QRCode.toDataURL(url, {
-        errorCorrectionLevel: 'M', margin: 2, width: 320,
-        color: { dark: '#0f172a', light: '#ffffff' },
-      });
-      return [item.key, dataUrl] as const;
-    })).then(async (entries) => {
+    import('qrcode').then(async ({ default: QRCode }) => {
+      const entries = await Promise.all(STATIONS.map(async (item) => {
+        const url = new URL(`/admin/production/stations?stage=${encodeURIComponent(item.key)}`, window.location.origin).toString();
+        const dataUrl = await QRCode.toDataURL(url, {
+          errorCorrectionLevel: 'M', margin: 2, width: 320,
+          color: { dark: '#0f172a', light: '#ffffff' },
+        });
+        return [item.key, dataUrl] as const;
+      }));
       const allProductsUrl = new URL('/admin/production/stations?stage=all-products', window.location.origin).toString();
       const allProductsQr = await QRCode.toDataURL(allProductsUrl, { errorCorrectionLevel: 'M', margin: 2, width: 320, color: { dark: '#0f172a', light: '#ffffff' } });
       const allEntries: Array<readonly [string, string]> = [...entries, ['all_products', allProductsQr]];
@@ -264,6 +263,7 @@ export default function ProductionStationsPage() {
           throw new Error('Camera access needs a secure HTTPS connection and a supported browser.');
         }
         if (!videoRef.current) return;
+        const { BrowserQRCodeReader } = await import('@zxing/browser');
         const reader = new BrowserQRCodeReader(undefined, { delayBetweenScanAttempts: 250, delayBetweenScanSuccess: 500 });
         scannerControls = await reader.decodeFromVideoDevice(undefined, videoRef.current, (result, scanError, controls) => {
           scannerControls = controls;

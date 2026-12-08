@@ -134,13 +134,7 @@ export function drawRoundedRectPath(
   const effectiveRx = Math.max(0, Math.min(rx, w / 2));
   const effectiveRy = Math.max(0, Math.min(ry, h / 2));
 
-  if (typeof (ctx as any).roundRect === 'function') {
-    ctx.beginPath();
-    (ctx as any).roundRect(x, y, w, h, [effectiveRx, effectiveRy]);
-    ctx.closePath();
-    return;
-  }
-
+  // Match Fabric's rectangle path, including when a resize gives rx and ry different values.
   const isRounded = effectiveRx > 0 || effectiveRy > 0;
   const kRect = 1 - 0.5522847498; // Bezier control point constant (0.44771525)
 

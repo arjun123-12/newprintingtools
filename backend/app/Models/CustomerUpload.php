@@ -14,6 +14,7 @@ class CustomerUpload extends Model
         'session_id',
         'file_name',
         'file_path',
+        'storage_disk',
         'mime_type',
         'size_bytes',
         'width',

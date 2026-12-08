@@ -24,6 +24,7 @@ class DesignImage extends Model
         'original_path',
         'preview_path',
         'upscaled_path',
+        'storage_disk',
         'file_checksum',
         'original_width',
         'original_height',

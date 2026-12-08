@@ -72,7 +72,7 @@ export const DesignerProperties: React.FC<DesignerPropertiesProps> = ({
         if (cv && ((cv as any)._currentTransform || activeObject?.isEditing)) {
           return;
         }
-        const url = await canvasManager.getCleanPreviewDataUrl(1.0);
+        const url = await canvasManager.getCleanPreviewDataUrl(0.35);
         if (url && requestId === previewRequestRef.current) {
           setPreviewUrl(url);
         }

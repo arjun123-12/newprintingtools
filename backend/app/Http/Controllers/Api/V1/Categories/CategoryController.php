@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Models\Category;
 use App\Models\DesignTemplate;
 use App\Models\Product;
+use App\Services\Cache\AppCacheService;
+use App\Services\Storage\ObjectStorageService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -21,16 +23,22 @@ class CategoryController extends Controller
      */
     public function index(): JsonResponse
     {
-        $categories = Category::query()
-            ->where('is_active', true)
-            ->orderBy('sort_order')
-            ->orderBy('name')
-            ->get();
+        $categories = app(AppCacheService::class)->remember(
+            AppCacheService::NS_CATEGORIES,
+            'public:categories:index',
+            600,
+            fn () => Category::query()
+                ->where('is_active', true)
+                ->orderBy('sort_order')
+                ->orderBy('name')
+                ->get()
+                ->toArray()
+        );
 
         return response()->json([
             'success' => true,
             'data' => $categories,
-        ]);
+        ])->header('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
     }
 
     /**
@@ -95,8 +103,14 @@ class CategoryController extends Controller
             ],
             'image_url' => [
                 'nullable',
-                'url',
-                'max:255',
+                'string',
+                'max:2048',
+            ],
+            'image' => [
+                'nullable',
+                'file',
+                'mimes:jpg,jpeg,png,webp,svg,gif',
+                'max:10240',
             ],
             'sort_order' => [
                 'nullable',
@@ -116,6 +130,19 @@ class CategoryController extends Controller
         $category->slug = $validated['slug'];
         $category->description = $validated['description'] ?? null;
         $category->image_url = $validated['image_url'] ?? null;
+        if ($request->hasFile('image')) {
+            $stored = app(ObjectStorageService::class)->putUploadedFile(
+                file: $request->file('image'),
+                category: ObjectStorageService::CATEGORY_CATEGORY_IMAGE,
+                context: [
+                    'user_id' => $request->user()?->id,
+                    'owner_type' => Category::class,
+                    'owner_id' => $category->id,
+                    'scope' => $category->id,
+                ]
+            );
+            $category->image_url = $stored->public_url;
+        }
         $category->sort_order = $validated['sort_order'] ?? 0;
         $category->is_active = $validated['is_active'] ?? true;
         $category->save();
@@ -132,10 +159,16 @@ class CategoryController extends Controller
      */
     public function show(string $slug): JsonResponse
     {
-        $category = Category::query()
-            ->where('slug', $slug)
-            ->where('is_active', true)
-            ->first();
+        $category = app(AppCacheService::class)->remember(
+            AppCacheService::NS_CATEGORIES,
+            "public:categories:show:{$slug}",
+            600,
+            fn () => Category::query()
+                ->where('slug', $slug)
+                ->where('is_active', true)
+                ->first()
+                ?->toArray()
+        );
 
         if (!$category) {
             return response()->json([
@@ -147,7 +180,7 @@ class CategoryController extends Controller
         return response()->json([
             'success' => true,
             'data' => $category,
-        ]);
+        ])->header('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
     }
 
     /**
@@ -162,12 +195,33 @@ class CategoryController extends Controller
             'slug' => 'sometimes|required|string|max:255|alpha_dash|unique:categories,slug,' . $category->id,
             'description' => 'nullable|string',
             'parent_id' => 'nullable|uuid|exists:categories,id',
-            'image_url' => 'nullable|string|max:500',
+            'image_url' => 'nullable|string|max:2048',
+            'image' => 'nullable|file|mimes:jpg,jpeg,png,webp,svg,gif|max:10240',
             'sort_order' => 'nullable|integer|min:0',
             'is_active' => 'nullable|boolean',
         ]);
 
+        $oldImageUrl = $category->image_url;
+        if ($request->hasFile('image')) {
+            $stored = app(ObjectStorageService::class)->putUploadedFile(
+                file: $request->file('image'),
+                category: ObjectStorageService::CATEGORY_CATEGORY_IMAGE,
+                context: [
+                    'user_id' => $request->user()?->id,
+                    'owner_type' => Category::class,
+                    'owner_id' => $category->id,
+                    'scope' => $category->id,
+                ]
+            );
+            $validated['image_url'] = $stored->public_url;
+        }
+        unset($validated['image']);
+
         $category->update($validated);
+
+        if ($request->hasFile('image') && $oldImageUrl && $oldImageUrl !== $category->image_url) {
+            $this->deleteCategoryImageUrl($oldImageUrl);
+        }
 
         return response()->json([
             'success' => true,
@@ -317,14 +371,8 @@ class CategoryController extends Controller
 
         DB::beginTransaction();
         try {
-            // Delete uploaded category image if stored locally
-            if (!empty($category->image_url) && str_contains($category->image_url, '/storage/categories/')) {
-                $path = str_replace(Storage::disk('public')->url(''), '', $category->image_url);
-                $path = ltrim($path, '/');
-                if (Storage::disk('public')->exists($path)) {
-                    Storage::disk('public')->delete($path);
-                }
-            }
+            // Delete uploaded category image if stored locally or in R2
+            $this->deleteCategoryImageUrl($category->image_url);
 
             $category->forceDelete();
             DB::commit();
@@ -408,13 +456,7 @@ class CategoryController extends Controller
         try {
             $deletedCount = 0;
             foreach ($categories as $category) {
-                if (!empty($category->image_url) && str_contains($category->image_url, '/storage/categories/')) {
-                    $path = str_replace(Storage::disk('public')->url(''), '', $category->image_url);
-                    $path = ltrim($path, '/');
-                    if (Storage::disk('public')->exists($path)) {
-                        Storage::disk('public')->delete($path);
-                    }
-                }
+                $this->deleteCategoryImageUrl($category->image_url);
                 $category->forceDelete();
                 $deletedCount++;
             }
@@ -487,5 +529,19 @@ class CategoryController extends Controller
             'message' => "{$count} category(ies) restored successfully.",
             'restored_count' => $count,
         ]);
+    }
+
+    private function deleteCategoryImageUrl(?string $imageUrl): void
+    {
+        if (empty($imageUrl)) {
+            return;
+        }
+
+        $parsedPath = (string) parse_url($imageUrl, PHP_URL_PATH);
+        $relative = ltrim(preg_replace('#^/?storage/#i', '', $parsedPath), '/');
+
+        if ($relative !== '' && str_starts_with($relative, 'categories/')) {
+            app(ObjectStorageService::class)->deleteByDiskAndKey(null, $relative);
+        }
     }
 }

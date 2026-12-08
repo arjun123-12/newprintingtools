@@ -25,5 +25,6 @@
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="DB_CONNECTION" value="mysql"/>
         <env name="DB_DATABASE" value="print_ecommerce_testing"/>
+        <env name="R2_ENABLED" value="false"/>
     </php>
 </phpunit>

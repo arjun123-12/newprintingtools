@@ -1,5 +1,3 @@
-'use client';
-
 import React from 'react';
 import Link from 'next/link';
 import {
@@ -23,8 +21,15 @@ import {
   WandSparkles,
 } from 'lucide-react';
 import { CanvaProductTypesSection } from '@/components/customer/CanvaProductTypesSection';
+import { fetchPublicCategories, fetchPublicProducts } from '@/lib/serverApi';
 
-export default function CustomerHomePage() {
+export const revalidate = 60;
+
+export default async function CustomerHomePage() {
+  const [initialProducts, initialCategories] = await Promise.all([
+    fetchPublicProducts(),
+    fetchPublicCategories(),
+  ]);
 
   const industries = [
     {
@@ -308,7 +313,10 @@ export default function CustomerHomePage() {
       {/* ─────────────────────────────────────────────────────────────
           3. CANVA-STYLE PRODUCT TYPES & ALL PRODUCTS SECTION
       ───────────────────────────────────────────────────────────── */}
-      <CanvaProductTypesSection />
+      <CanvaProductTypesSection
+        initialProducts={initialProducts}
+        initialCategories={initialCategories}
+      />
 
       {/* ─────────────────────────────────────────────────────────────
           4. "3 EASY WAYS TO ORDER" SECTION

@@ -38,6 +38,7 @@ class CustomerEnquiryMessage extends Model
         'sender_id',
         'message',
         'attachment_path',
+        'attachment_disk',
         'attachment_original_name',
         'attachment_mime_type',
         'attachment_size_bytes',
@@ -74,6 +75,11 @@ class CustomerEnquiryMessage extends Model
     {
         if (!$this->attachment_path) {
             return null;
+        }
+
+        $storage = app(\App\Services\Storage\ObjectStorageService::class);
+        if ($storage->isR2Disk($this->attachment_disk)) {
+            return $storage->presignedDownloadUrl($this->attachment_disk, $this->attachment_path, $this->attachment_original_name ?? null, 15, true);
         }
 
         if (app()->environment('local') || env('APP_ENV') === 'local') {

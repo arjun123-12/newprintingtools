@@ -2,28 +2,35 @@
 
 namespace App\Services\Artwork;
 
-use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
+use App\Services\Storage\ObjectStorageService;
 
 class ArtworkStorageService
 {
-    /**
-     * Generate a pre-signed upload URL for direct Cloudflare R2 / S3 upload
-     */
-    public function generatePresignedUploadUrl(string $fileName, string $mimeType): array
-    {
-        $disk = config('filesystems.default', 'r2');
-        $extension = pathinfo($fileName, PATHINFO_EXTENSION);
-        $uniqueKey = 'artwork/' . date('Y/m/') . Str::uuid() . '.' . $extension;
+    public function __construct(
+        protected ObjectStorageService $storageService
+    ) {}
 
-        return [
-            'key' => $uniqueKey,
-            'disk' => $disk,
-            'upload_url' => url('/api/v1/artwork/mock-upload'), // In production, generated via S3 client createPresignedRequest
-            'headers' => [
-                'Content-Type' => $mimeType,
-            ],
-            'public_url' => config("filesystems.disks.{$disk}.url") . '/' . $uniqueKey,
-        ];
+    /**
+     * Generate a short-lived pre-signed upload URL for direct Cloudflare R2 upload.
+     */
+    public function generatePresignedUploadUrl(
+        string $fileName,
+        string $mimeType,
+        ?int $sizeBytes = null,
+        ?int $userId = null,
+        ?string $sessionId = null,
+        string $category = ObjectStorageService::CATEGORY_CUSTOMER_ARTWORK
+    ): array {
+        return $this->storageService->createPresignedUpload(
+            fileName: $fileName,
+            mimeType: $mimeType,
+            sizeBytes: $sizeBytes,
+            category: $category,
+            context: [
+                'user_id' => $userId,
+                'session_id' => $userId ? null : $sessionId,
+                'scope' => $userId ? 'user-' . $userId : ($sessionId ?: null),
+            ]
+        );
     }
 }

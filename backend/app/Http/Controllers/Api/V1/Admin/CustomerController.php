@@ -80,15 +80,29 @@ class CustomerController extends Controller
             return $this->formatUser($user);
         });
 
-        // Compute summary statistics
+        // Compute summary statistics in two single-pass aggregate queries
+        $cutoff30d = now()->subDays(30)->toDateTimeString();
+        $userStats = User::query()->selectRaw(
+            "COUNT(*) as total_all_users, " .
+            "SUM(CASE WHEN role = 'customer' THEN 1 ELSE 0 END) as total_customers, " .
+            "SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) as new_customers_30d",
+            [$cutoff30d]
+        )->first();
+        $artworkStats = Artwork::query()->selectRaw(
+            "COUNT(*) as total_saved_artworks, " .
+            "SUM(CASE WHEN user_id IS NOT NULL THEN 1 ELSE 0 END) as total_customer_artworks, " .
+            "SUM(CASE WHEN user_id IS NULL THEN 1 ELSE 0 END) as total_guest_artworks, " .
+            "COUNT(DISTINCT user_id) as customers_with_artworks"
+        )->first();
+
         $stats = [
-            'total_customers' => User::where('role', 'customer')->count(),
-            'total_all_users' => User::count(),
-            'customers_with_artworks' => User::whereHas('artworks')->count(),
-            'total_saved_artworks' => Artwork::count(),
-            'total_customer_artworks' => Artwork::whereNotNull('user_id')->count(),
-            'total_guest_artworks' => Artwork::whereNull('user_id')->count(),
-            'new_customers_30d' => User::where('created_at', '>=', now()->subDays(30))->count(),
+            'total_customers' => (int) ($userStats->total_customers ?? 0),
+            'total_all_users' => (int) ($userStats->total_all_users ?? 0),
+            'customers_with_artworks' => (int) ($artworkStats->customers_with_artworks ?? 0),
+            'total_saved_artworks' => (int) ($artworkStats->total_saved_artworks ?? 0),
+            'total_customer_artworks' => (int) ($artworkStats->total_customer_artworks ?? 0),
+            'total_guest_artworks' => (int) ($artworkStats->total_guest_artworks ?? 0),
+            'new_customers_30d' => (int) ($userStats->new_customers_30d ?? 0),
         ];
 
         return response()->json([
@@ -329,7 +343,8 @@ class CustomerController extends Controller
 
         $query = Artwork::query()
             ->whereNull('user_id')
-            ->with(['product:id,name,slug', 'pages'])
+            ->with(['product:id,name,slug'])
+            ->withCount('pages')
             ->latest('created_at');
 
         if (!empty($search)) {
@@ -372,7 +387,9 @@ class CustomerController extends Controller
             // the staff member opens a customer profile or artwork gallery.
             'addresses' => $user->relationLoaded('addresses') ? $user->addresses : [],
             'orders' => $user->relationLoaded('orders') ? $user->orders : [],
-            'artworks' => $user->artworks->map(fn (Artwork $art) => $this->formatArtwork($art))->values(),
+            'artworks' => $user->relationLoaded('artworks')
+                ? $user->artworks->map(fn (Artwork $art) => $this->formatArtwork($art))->values()
+                : [],
         ];
     }
 

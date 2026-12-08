@@ -26,6 +26,7 @@ class DesignTemplate extends Model
         'back_canvas_json',
         'artwork_config',
         'thumbnail_url',
+        'storage_disk',
         'is_active',
     ];
 

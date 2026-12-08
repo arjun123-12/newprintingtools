@@ -227,10 +227,17 @@ class ImageQualityService
         $filename = Str::uuid() . '.' . $ext;
         $relativePath = "images/{$subfolder}/{$filename}";
 
-        Storage::disk('public')->put($relativePath, $body);
+        $stored = app(\App\Services\Storage\ObjectStorageService::class)->putContents(
+            contents: $body,
+            category: \App\Services\Storage\ObjectStorageService::CATEGORY_UPSCALED_IMAGE,
+            key: $relativePath,
+            mimeType: $mime,
+            originalName: $filename
+        );
 
         return [
-            'path' => $relativePath,
+            'path' => $stored->object_key,
+            'disk' => $stored->disk,
             'width' => $width,
             'height' => $height,
             'mime_type' => $mime,

@@ -66,7 +66,7 @@ class ProductionStationController extends Controller
         }
         $allProducts = $stage === 'all-products';
         $station = $allProducts ? ['label' => 'All Products'] : $this->station($stage);
-        $orders = OrderItem::query()->with(['artwork', 'product'])
+        $orders = OrderItem::query()->with(['artwork', 'product', 'order'])
             ->whereHas('order', function ($query) use ($stage, $allProducts) {
                 if ($allProducts) {
                     $query->whereNotIn('status', ['cancelled', 'refunded', 'completed', 'delivered', 'collected']);
