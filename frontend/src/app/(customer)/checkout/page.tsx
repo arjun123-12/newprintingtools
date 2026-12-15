@@ -274,8 +274,10 @@ export default function CheckoutPage() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  const rateRequest = useRef(0);
   const fetchShippingRates = async (postcode: string, suburb?: string, state?: string) => {
     if (!postcode || postcode.length !== 4) return;
+    const requestId = ++rateRequest.current;
     try {
       setIsUpdatingRates(true);
       const res = await checkoutService.getShippingRates({
@@ -285,6 +287,7 @@ export default function CheckoutPage() {
         state: state || shippingAddress.state,
       });
 
+      if (requestId !== rateRequest.current) return;
       if (res?.available_shipping_methods?.length) {
         setCheckoutData((prev) => {
           if (!prev) return prev;
@@ -295,12 +298,10 @@ export default function CheckoutPage() {
         });
 
         // If currently selected method is not in returned list, select first
-        const currentStillValid = res.available_shipping_methods.some(
-          (m) => m.id === selectedShippingMethodId
+        const methods = res.available_shipping_methods;
+        setSelectedShippingMethodId((current) =>
+          methods.some((m) => m.id === current) ? current : methods[0].id
         );
-        if (!currentStillValid) {
-          setSelectedShippingMethodId(res.available_shipping_methods[0].id);
-        }
 
         const locationName = suburb || shippingAddress.city || `Postcode ${postcode}`;
         setRatesUpdatedNotification(`Updated delivery rates for ${locationName} (${postcode})`);
@@ -309,7 +310,7 @@ export default function CheckoutPage() {
     } catch (err) {
       console.warn('Could not refresh shipping rates for address:', err);
     } finally {
-      setIsUpdatingRates(false);
+      if (requestId === rateRequest.current) setIsUpdatingRates(false);
     }
   };
 
@@ -502,6 +503,7 @@ export default function CheckoutPage() {
             country: 'AU',
           },
       shipping_method_id: selectedShippingMethodId,
+      quoted_shipping: shippingAmount,
       customer_notes: customerNotes.trim() || undefined,
       notes: customerNotes.trim() || undefined,
       save_address: saveAddress,
@@ -839,7 +841,7 @@ export default function CheckoutPage() {
                 </div>
                 <div>
                   <h2 className="text-base font-black text-slate-900 leading-tight">Shipping Address (Australia)</h2>
-                  <p className="text-xs text-slate-400">Physical street address for CouriersPlease and parcel delivery</p>
+                  <p className="text-xs text-slate-400">Street address for Australia Post or CouriersPlease delivery</p>
                 </div>
               </div>
               <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-semibold text-sky-700 bg-sky-50 px-2.5 py-1 rounded-full border border-sky-100">
@@ -1425,7 +1427,7 @@ export default function CheckoutPage() {
             <div className="pt-2">
               <button
                 type="submit"
-                disabled={isCreatingOrder}
+                disabled={isCreatingOrder || isUpdatingRates}
                 className="w-full py-3.5 px-4 bg-sky-600 hover:bg-sky-700 text-white font-bold text-sm rounded-2xl shadow-lg shadow-sky-600/20 hover:shadow-xl transition disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer"
               >
                 {isCreatingOrder ? (

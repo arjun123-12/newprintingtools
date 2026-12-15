@@ -1,0 +1,85 @@
+<?php
+
+namespace App\Services\Shipping\Carriers;
+
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+
+class AustraliaPostService
+{
+    public function quote(string $postcode, array $items, float $defaultKg): ?array
+    {
+        $from = trim((string) config('auspost.from'));
+        $key = trim((string) config('auspost.key'));
+        if (!config('auspost.enabled') || !$key || !preg_match('/^\d{4}$/D', $from)
+            || !preg_match('/^\d{4}$/D', $postcode)) {
+            return null;
+        }
+
+        // Estimate a single stacked parcel from server-side product measurements.
+        $weight = $length = $width = $height = 0;
+        $estimated = !$items || count($items) > 1;
+        foreach ($items as $item) {
+            $box = $item['parcel'] ?? [];
+            $qty = max(1, (int) ($item['quantity'] ?? 1));
+            $unit = (float) ($box['weight'] ?? 0);
+            $weight += $unit > 0 ? $unit * $qty : $defaultKg;
+            $l = (float) ($box['length'] ?? 0);
+            $w = (float) ($box['width'] ?? 0);
+            $h = (float) ($box['height'] ?? 0);
+            $estimated = $estimated || min($unit, $l, $w, $h) <= 0 || $qty > 1;
+            $length = max($length, $l > 0 ? $l : 30);
+            $width = max($width, $w > 0 ? $w : 22);
+            $height += $h > 0 ? $h * $qty : 10;
+        }
+        $params = [
+            'from_postcode' => $from, 'to_postcode' => $postcode,
+            'length' => ceil($length ?: 30), 'width' => ceil($width ?: 22),
+            'height' => ceil($height ?: 10), 'weight' => ceil(($weight ?: $defaultKg) * 1000) / 1000,
+        ];
+        try {
+            $prices = Cache::remember('pac:'.hash('sha256', json_encode($params)), 300, function () use ($key, $params) {
+                $response = Http::withHeaders(['AUTH-KEY' => $key])->withoutRedirecting()
+                    ->connectTimeout(3)->timeout(6)
+                    ->get('https://digitalapi.auspost.com.au/postage/parcel/domestic/service.json', $params);
+                if (!$response->successful()) {
+                    Log::warning('AusPost PAC quote unavailable', ['status' => $response->status()]);
+                    return $response->status() === 400 ? [] : null;
+                }
+                $services = $response->json('services.service');
+                if (!is_array($services)) {
+                    return null;
+                }
+                $prices = [];
+                foreach (isset($services['code']) ? [$services] : $services as $service) {
+                    $price = $service['price'] ?? null;
+                    if (isset($service['code']) && is_numeric($price) && $price > 0) {
+                        $prices[$service['code']] = round((float) $price, 2);
+                    }
+                }
+                return $prices;
+            });
+        } catch (\Exception $error) {
+            Log::warning('AusPost PAC request failed', ['type' => $error::class]);
+            return null;
+        }
+        if ($prices === null) {
+            return null;
+        }
+        $rates = [];
+        foreach (['AUS_PARCEL_REGULAR' => 'Standard', 'AUS_PARCEL_EXPRESS' => 'Express'] as $code => $label) {
+            if (isset($prices[$code])) {
+                $rates[] = [
+                    'id' => 'auspost_'.strtolower($label),
+                    'carrier' => 'Australia Post',
+                    'name' => 'Australia Post '.$label.($estimated ? ' (estimated parcel)' : ''),
+                    'rate_card_code' => $code,
+                    'price_inc_gst' => $prices[$code],
+                    'estimated_days' => $label === 'Standard' ? '3-5 Business Days' : '1-2 Business Days',
+                ];
+            }
+        }
+        return $rates;
+    }
+}

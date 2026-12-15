@@ -71,7 +71,7 @@ class CheckoutService
         $postcode = (string) ($addressOverride['postcode'] ?? $defaultShipping?->postcode ?? '');
         $state = (string) ($addressOverride['state'] ?? $defaultShipping?->state ?? 'NSW');
         $suburb = (string) ($addressOverride['suburb'] ?? $addressOverride['city'] ?? $defaultShipping?->suburb ?? $defaultShipping?->city ?? '');
-        $shippingRates = $this->getAvailableShippingRates($postcode, $state, $recalculated['subtotal_inc_gst'], $suburb);
+        $shippingRates = $this->getAvailableShippingRates($postcode, $state, $recalculated['subtotal_inc_gst'], $suburb, $recalculated['items']);
 
         $selectedRate = $shippingRates[0] ?? [
             'id' => 'cp_standard',
@@ -139,22 +139,24 @@ class CheckoutService
         $postcode = (string) ($shipping['postcode'] ?? '');
         $state = (string) ($shipping['state'] ?? 'NSW');
         $suburb = (string) ($shipping['suburb'] ?? $shipping['city'] ?? '');
-        $availableRates = $this->getAvailableShippingRates($postcode, $state, $recalculated['subtotal_inc_gst'], $suburb);
+        $availableRates = $this->getAvailableShippingRates($postcode, $state, $recalculated['subtotal_inc_gst'], $suburb, $recalculated['items']);
 
         $chosenMethodId = $data['shipping_method_id'] ?? 'cp_standard';
         $selectedRate = collect($availableRates)->firstWhere('id', $chosenMethodId);
 
         if (!$selectedRate) {
-            $selectedRate = $availableRates[0] ?? [
-                'id' => 'cp_standard',
-                'carrier' => 'CouriersPlease',
-                'name' => 'CouriersPlease Standard Delivery',
-                'price_inc_gst' => 12.50,
-                'estimated_days' => '2-4 Business Days',
-            ];
+            throw ValidationException::withMessages([
+                'shipping_method_id' => ['This delivery option is unavailable. Refresh rates and choose a delivery option again.'],
+            ]);
         }
 
         $shippingAmount = (float) $selectedRate['price_inc_gst'];
+
+        if (isset($data['quoted_shipping']) && round((float) $data['quoted_shipping'], 2) !== $shippingAmount) {
+            throw ValidationException::withMessages([
+                'shipping_method_id' => ['Shipping price changed. Refresh rates and review the new total before ordering.'],
+            ]);
+        }
 
         // Validate optional Spin & Win reward voucher for future orders
         $discount = 0.00;
@@ -252,7 +254,7 @@ class CheckoutService
     public function recalculateCartItems(Cart $cart): array
     {
         $cart->load([
-            'items.product',
+            'items.product.shipping',
             'items.artwork',
         ]);
 
@@ -302,7 +304,15 @@ class CheckoutService
                 ?? $product->featured_image_url
                 ?? null;
 
+            $shipping = $product->shipping;
             $formattedItems[] = [
+                'parcel' => [
+                    'weight' => $shipping?->weight ?: ($product->weight_pricing['unit_weight_kg']
+                        ?? $product->printing_pricing['weight_pricing']['unit_weight_kg'] ?? null),
+                    'length' => $shipping?->length,
+                    'width' => $shipping?->width,
+                    'height' => $shipping?->height,
+                ],
                 'id' => $item->id,
                 'product_id' => $product->id,
                 'product_name' => $product->name,

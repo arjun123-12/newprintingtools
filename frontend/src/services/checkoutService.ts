@@ -84,6 +84,7 @@ export interface CheckoutValidationPayload {
   billing_address_same_as_shipping: boolean;
   billing_address?: CheckoutAddress;
   shipping_method_id: string;
+  quoted_shipping?: number;
   customer_notes?: string;
   save_address?: boolean;
 }

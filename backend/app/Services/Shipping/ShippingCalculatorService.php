@@ -3,6 +3,7 @@
 namespace App\Services\Shipping;
 
 use App\Services\Shipping\Carriers\CouriersPleaseService;
+use App\Services\Shipping\Carriers\AustraliaPostService;
 use Illuminate\Support\Facades\Log;
 
 class ShippingCalculatorService
@@ -64,6 +65,26 @@ class ShippingCalculatorService
                 'cutoff_time' => '3:59 PM',
             ];
         }
+
+        $post = app(AustraliaPostService::class)->quote(trim($postcode), $items, $totalWeightKg);
+        if ($post !== null) {
+            return array_merge($rates, $post);
+        }
+        // Keep store rates available during an outage or before a postcode is entered.
+        $rates[] = [
+            'id' => 'auspost_standard',
+            'carrier' => 'Australia Post',
+            'name' => 'Australia Post Standard (flat rate)',
+            'price_inc_gst' => 12.50,
+            'estimated_days' => '3-5 Business Days',
+        ];
+        $rates[] = [
+            'id' => 'auspost_express',
+            'carrier' => 'Australia Post',
+            'name' => 'Australia Post Express (flat rate)',
+            'price_inc_gst' => 22.00,
+            'estimated_days' => '1-2 Business Days',
+        ];
 
         return $rates;
     }

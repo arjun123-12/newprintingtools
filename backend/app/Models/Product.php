@@ -15,6 +15,11 @@ class Product extends Model
 {
     use HasFactory, HasUuids, SoftDeletes;
 
+    public function shipping(): \Illuminate\Database\Eloquent\Relations\HasOne
+    {
+        return $this->hasOne(ProductShipping::class);
+    }
+
     /**
      * Fields that can be mass assigned.
      */

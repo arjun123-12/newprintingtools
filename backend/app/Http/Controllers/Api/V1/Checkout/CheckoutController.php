@@ -127,6 +127,7 @@ class CheckoutController extends Controller
             'billing_address.country' => ['nullable', 'string'],
 
             'shipping_method_id' => ['required', 'string'],
+            'quoted_shipping' => ['sometimes', 'numeric', 'min:0'],
             'offer_code' => ['nullable', 'string', 'max:40'],
             'reward_code' => ['nullable', 'string', 'max:80'],
             'voucher_code' => ['nullable', 'string', 'max:80'],
@@ -222,6 +223,7 @@ class CheckoutController extends Controller
             'billing_address' => 'nullable|array',
             'billing_address_same_as_shipping' => 'nullable|boolean',
             'shipping_method_id' => 'required|string',
+            'quoted_shipping' => 'sometimes|numeric|min:0',
             'customer_notes' => 'nullable|string|max:1000',
         ]);
 
