@@ -252,6 +252,7 @@ export default function CheckoutPage() {
 
   // Shipping Rates Dynamic Refresh State
   const [isUpdatingRates, setIsUpdatingRates] = useState(false);
+  const [rateWarning, setRateWarning] = useState('');
   const [ratesUpdatedNotification, setRatesUpdatedNotification] = useState<string | null>(null);
   const streetInputRef = useRef<HTMLInputElement>(null);
 
@@ -280,6 +281,8 @@ export default function CheckoutPage() {
     const requestId = ++rateRequest.current;
     try {
       setIsUpdatingRates(true);
+      setRateWarning('');
+      setRatesUpdatedNotification(null);
       const res = await checkoutService.getShippingRates({
         postcode,
         suburb: suburb || shippingAddress.city,
@@ -302,12 +305,18 @@ export default function CheckoutPage() {
         setSelectedShippingMethodId((current) =>
           methods.some((m) => m.id === current) ? current : methods[0].id
         );
-
+        if (methods.some(m => m.id.startsWith('auspost_') && m.name.includes('(flat rate)'))) {
+          setRateWarning('Live Australia Post quotes are unavailable. Store flat rates are shown. Please refresh delivery quotes to try again.');
+          return;
+        }
         const locationName = suburb || shippingAddress.city || `Postcode ${postcode}`;
         setRatesUpdatedNotification(`Updated delivery rates for ${locationName} (${postcode})`);
         setTimeout(() => setRatesUpdatedNotification(null), 4000);
       }
     } catch (err) {
+      if (requestId === rateRequest.current) {
+        setRateWarning('Delivery quotes could not be refreshed. The prices below are from the previous quote.');
+      }
       console.warn('Could not refresh shipping rates for address:', err);
     } finally {
       if (requestId === rateRequest.current) setIsUpdatingRates(false);
@@ -1176,6 +1185,7 @@ export default function CheckoutPage() {
             </div>
 
             <div className="space-y-3">
+              {rateWarning && <p role="status" className="rounded-lg bg-amber-50 p-3 text-xs text-amber-900">{rateWarning}</p>}
               {(checkoutData.available_shipping_methods || []).map((method) => {
                 const isSelected = selectedShippingMethodId === method.id;
                 return (

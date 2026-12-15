@@ -12,8 +12,14 @@ class AustraliaPostService
     {
         $from = trim((string) config('auspost.from'));
         $key = trim((string) config('auspost.key'));
-        if (!config('auspost.enabled') || !$key || !preg_match('/^\d{4}$/D', $from)
-            || !preg_match('/^\d{4}$/D', $postcode)) {
+        if (!preg_match('/^\d{4}$/D', $postcode)) {
+            return null;
+        }
+        if (!config('auspost.enabled') || !$key || !preg_match('/^\d{4}$/D', $from)) {
+            Log::warning('AusPost PAC configuration incomplete', [
+                'enabled' => (bool) config('auspost.enabled'), 'key_present' => $key !== '',
+                'valid_origin' => (bool) preg_match('/^\d{4}$/D', $from),
+            ]);
             return null;
         }
 
@@ -38,8 +44,15 @@ class AustraliaPostService
             'length' => ceil($length ?: 30), 'width' => ceil($width ?: 22),
             'height' => ceil($height ?: 10), 'weight' => ceil(($weight ?: $defaultKg) * 1000) / 1000,
         ];
+        $cacheKey = 'pac:'.hash('sha256', json_encode($params));
         try {
-            $prices = Cache::remember('pac:'.hash('sha256', json_encode($params)), 300, function () use ($key, $params) {
+            $prices = Cache::get($cacheKey);
+        } catch (\Exception $error) {
+            Log::warning('AusPost PAC cache read failed', ['type' => $error::class]);
+            $prices = null;
+        }
+        if ($prices === null) {
+            try {
                 $response = Http::withHeaders(['AUTH-KEY' => $key])->withoutRedirecting()
                     ->connectTimeout(3)->timeout(6)
                     ->get('https://digitalapi.auspost.com.au/postage/parcel/domestic/service.json', $params);
@@ -49,6 +62,7 @@ class AustraliaPostService
                 }
                 $services = $response->json('services.service');
                 if (!is_array($services)) {
+                    Log::warning('AusPost PAC response missing services');
                     return null;
                 }
                 $prices = [];
@@ -58,14 +72,15 @@ class AustraliaPostService
                         $prices[$service['code']] = round((float) $price, 2);
                     }
                 }
-                return $prices;
-            });
-        } catch (\Exception $error) {
-            Log::warning('AusPost PAC request failed', ['type' => $error::class]);
-            return null;
-        }
-        if ($prices === null) {
-            return null;
+            } catch (\Exception $error) {
+                Log::warning('AusPost PAC request failed', ['type' => $error::class]);
+                return null;
+            }
+            try {
+                Cache::put($cacheKey, $prices, 300);
+            } catch (\Exception $error) {
+                Log::warning('AusPost PAC cache write failed', ['type' => $error::class]);
+            }
         }
         $rates = [];
         foreach (['AUS_PARCEL_REGULAR' => 'Standard', 'AUS_PARCEL_EXPRESS' => 'Express'] as $code => $label) {
