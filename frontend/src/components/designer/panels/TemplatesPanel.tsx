@@ -110,9 +110,15 @@ export const TemplatesPanel: React.FC<TemplatesPanelProps> = ({
   >(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [openingId, setOpeningId] = useState<string | null>(null);
+  const detailRequest = React.useRef<AbortController | null>(null);
+  const endpoint = `${API_URL}/designer/templates/${encodeURIComponent(
+    !productId || productId === 'default' ? 'all' : productId
+  )}`;
 
   useEffect(() => {
     let isMounted = true;
+    const controller = new AbortController();
 
     const loadTemplates = async () => {
       try {
@@ -120,14 +126,9 @@ export const TemplatesPanel: React.FC<TemplatesPanelProps> = ({
         setError('');
         setActiveTemplateId(null);
 
-        // This public designer endpoint contains the active templates created
-        // by the admin. Products and design assets intentionally are not loaded.
-        const templateEndpoint =
-          productId && productId !== 'default' && productId !== 'all'
-            ? `${API_URL}/designer/templates/${productId}`
-            : `${API_URL}/designer/templates/all`;
-
-        const response = await fetch(templateEndpoint, {
+        setOpeningId(null);
+        const response = await fetch(`${endpoint}?summary=1`, {
+          signal: controller.signal,
           headers: { Accept: 'application/json' },
         });
 
@@ -150,6 +151,7 @@ export const TemplatesPanel: React.FC<TemplatesPanelProps> = ({
 
         setTemplates(adminTemplates);
       } catch (err) {
+        if (!isMounted) return;
         console.error('Error loading admin designer templates:', err);
         if (isMounted) {
           setTemplates([]);
@@ -170,8 +172,10 @@ export const TemplatesPanel: React.FC<TemplatesPanelProps> = ({
 
     return () => {
       isMounted = false;
+      controller.abort();
+      detailRequest.current?.abort();
     };
-  }, [productId]);
+  }, [endpoint]);
 
   const filteredTemplates = useMemo(() => {
     const normalizedSearch = searchQuery.trim().toLowerCase();
@@ -192,13 +196,24 @@ export const TemplatesPanel: React.FC<TemplatesPanelProps> = ({
   }, [templates, searchQuery]);
 
   const handleApplyTemplate = async (
-    template: PanelTemplate
+    summary: PanelTemplate
   ) => {
     if (!canvasManager) return;
 
+    const controller = new AbortController();
+    detailRequest.current = controller;
     try {
       setError('');
-      setActiveTemplateId(template.id);
+      setOpeningId(summary.id);
+      const response = await fetch(`${endpoint}/${encodeURIComponent(summary.id)}`, {
+        signal: controller.signal,
+        headers: { Accept: 'application/json' },
+      });
+      if (!response.ok) throw new Error('Template unavailable');
+      const { data } = await response.json();
+      if (controller.signal.aborted) return;
+      if (String(data?.id) !== summary.id) throw new Error('Invalid template');
+      const template = normalizeTemplate(data);
 
       if (onApplyTemplate) {
         await onApplyTemplate(template);
@@ -208,10 +223,14 @@ export const TemplatesPanel: React.FC<TemplatesPanelProps> = ({
         }
         await canvasManager.loadTemplate(template);
       }
+      if (!controller.signal.aborted) setActiveTemplateId(template.id);
     } catch (applyError) {
+      if (controller.signal.aborted) return;
       console.error('Template apply error:', applyError);
       setActiveTemplateId(null);
       setError('Could not apply this template to the canvas.');
+    } finally {
+      if (!controller.signal.aborted) setOpeningId(null);
     }
   };
 
@@ -248,13 +267,15 @@ export const TemplatesPanel: React.FC<TemplatesPanelProps> = ({
           </div>
         ) : filteredTemplates.length > 0 ? (
           <div className="grid grid-cols-2 gap-2">
-            {filteredTemplates.map((template) => {
+            {filteredTemplates.map((template, index) => {
               const isApplied = activeTemplateId === template.id;
 
               return (
                 <button
                   key={template.id}
                   type="button"
+                  disabled={openingId !== null}
+                  aria-busy={openingId === template.id}
                   onClick={() => void handleApplyTemplate(template)}
                   aria-label={`Open ${template.title} in artwork`}
                   aria-pressed={isApplied}
@@ -270,6 +291,7 @@ export const TemplatesPanel: React.FC<TemplatesPanelProps> = ({
                       alt=""
                       fill
                       unoptimized
+                      loading={index < 6 ? 'eager' : 'lazy'}
                       sizes="160px"
                       className="object-contain transition-transform group-hover:scale-[1.02]"
                     />
@@ -283,6 +305,11 @@ export const TemplatesPanel: React.FC<TemplatesPanelProps> = ({
                   {isApplied && (
                     <span className="absolute bottom-1 right-1 rounded-full bg-violet-700 p-1 text-white shadow-sm">
                       <Check aria-hidden="true" className="h-3 w-3" />
+                    </span>
+                  )}
+                  {openingId === template.id && (
+                    <span className="absolute inset-0 grid place-items-center bg-white/80 text-xs text-slate-800">
+                      Opening…
                     </span>
                   )}
                 </button>
