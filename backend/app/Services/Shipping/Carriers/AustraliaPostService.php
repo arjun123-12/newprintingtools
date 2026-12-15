@@ -57,8 +57,18 @@ class AustraliaPostService
                     ->connectTimeout(3)->timeout(6)
                     ->get('https://digitalapi.auspost.com.au/postage/parcel/domestic/service.json', $params);
                 if (!$response->successful()) {
-                    Log::warning('AusPost PAC quote unavailable', ['status' => $response->status()]);
-                    return $response->status() === 400 ? [] : null;
+                    $message = $response->json('error.errorMessage');
+                    Log::warning('AusPost PAC quote unavailable', [
+                        'status' => $response->status(),
+                        'reason' => is_string($message)
+                            ? mb_substr(str_replace($key, '[redacted]', $message), 0, 200)
+                            : 'No PAC error message',
+                        'parcel' => $params,
+                    ]);
+                    // PAC also uses 404 for invalid parcel measurements and postcodes.
+                    // Do not sell a rejected shipment at the outage fallback price.
+                    return $response->status() === 400 || ($response->status() === 404 && is_string($message))
+                        ? [] : null;
                 }
                 $services = $response->json('services.service');
                 if (!is_array($services)) {

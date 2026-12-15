@@ -22,7 +22,8 @@ class AustraliaPostCheckoutTest extends TestCase
                 ['code' => 'AUS_PARCEL_REGULAR_SATCHEL_3KG', 'price' => '1.00'],
             ]]])
             ->push([], 503)
-            ->push([], 400)]);
+            ->push([], 400)
+            ->push(['error' => ['errorMessage' => 'The maximum weight of a parcel is 22 kg.']], 404)]);
         $carrier = $this->createMock(CouriersPleaseService::class);
         $carrier->method('isConfigured')->willReturn(false);
         $checkout = new CheckoutService(
@@ -44,6 +45,7 @@ class AustraliaPostCheckoutTest extends TestCase
             && (float) $request['weight'] === 1.4 && (int) $request['height'] === 8);
         self::assertStringContainsString('flat rate', $quote('3001', 50)['auspost_standard']['name']);
         self::assertArrayNotHasKey('auspost_standard', $quote('3002', 50));
+        self::assertArrayNotHasKey('auspost_standard', $quote('3003', 50));
     }
 
     public function test_store_rates_remain_available_with_and_without_courier_quotes(): void
