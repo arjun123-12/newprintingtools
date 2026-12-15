@@ -2,14 +2,15 @@
 
 namespace App\Console\Commands;
 
+use App\Models\Product;
 use App\Services\Shipping\Carriers\AustraliaPostService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Http;
 
 class CheckAustraliaPost extends Command
 {
-    protected $signature = 'auspost:check {postcode=0800}';
-    protected $description = 'Check PAC configuration and request a fresh 1 kg quote without booking a shipment';
+    protected $signature = 'auspost:check {postcode=0800} {--product= : Product name or slug} {--qty=* : Quantity for each cart line}';
+    protected $description = 'Check PAC using a 1 kg sample or product measurements without booking a shipment';
 
     public function handle(AustraliaPostService $post): int
     {
@@ -18,17 +19,40 @@ class CheckAustraliaPost extends Command
             $this->error('Use a four-digit postcode.');
             return self::FAILURE;
         }
+        $items = [];
+        $product = $this->option('product');
+        $quantities = $this->option('qty');
+        if ($product || $quantities) {
+            if (!$product || !$quantities || array_filter($quantities, fn ($q) => !ctype_digit($q) || (int) $q < 1)) {
+                $this->error('Provide --product and at least one positive --qty.');
+                return self::FAILURE;
+            }
+            $matches = Product::with('shipping')->where('name', $product)->orWhere('slug', $product)->limit(2)->get();
+            if ($matches->count() !== 1) {
+                $this->error('Use a unique product slug or exact product name.');
+                return self::FAILURE;
+            }
+            $box = $matches->first()->parcelMeasurements();
+            foreach ($quantities as $qty) {
+                $items[] = ['quantity' => (int) $qty, 'parcel' => $box];
+            }
+        }
         $this->line('Config cached: '.(app()->configurationIsCached() ? 'yes' : 'no'));
         $this->line('Enabled: '.(config('auspost.enabled') ? 'yes' : 'no'));
         $this->line('Key present: '.(trim((string) config('auspost.key')) !== '' ? 'yes' : 'no'));
         $this->line('Origin: '.config('auspost.from'));
         // Isolate this process from saved quotes without clearing the application cache.
         config(['cache.default' => 'array']);
+        Http::globalRequestMiddleware(function ($request) {
+            parse_str($request->getUri()->getQuery(), $params);
+            $this->line('Parcel (kg, cm): '.json_encode(array_intersect_key($params, array_flip(['weight','length','width','height']))));
+            return $request;
+        });
         Http::globalResponseMiddleware(function ($response) {
             $this->line('PAC HTTP status: '.$response->getStatusCode());
             return $response;
         });
-        $rates = $post->quote($to, [], 1);
+        $rates = $post->quote($to, $items, 1);
         if (!$rates) {
             $this->error('No live quote. Check the latest AusPost PAC warning in the Laravel log.');
             return self::FAILURE;

@@ -20,6 +20,18 @@ class Product extends Model
         return $this->hasOne(ProductShipping::class);
     }
 
+    public function parcelMeasurements(): array
+    {
+        $shipping = $this->shipping;
+        return [
+            'weight' => $shipping?->weight ?: ($this->weight_pricing['unit_weight_kg']
+                ?? $this->printing_pricing['weight_pricing']['unit_weight_kg'] ?? null),
+            'length' => $shipping?->length,
+            'width' => $shipping?->width,
+            'height' => $shipping?->height,
+        ];
+    }
+
     /**
      * Fields that can be mass assigned.
      */

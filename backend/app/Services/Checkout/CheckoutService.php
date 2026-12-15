@@ -304,15 +304,8 @@ class CheckoutService
                 ?? $product->featured_image_url
                 ?? null;
 
-            $shipping = $product->shipping;
             $formattedItems[] = [
-                'parcel' => [
-                    'weight' => $shipping?->weight ?: ($product->weight_pricing['unit_weight_kg']
-                        ?? $product->printing_pricing['weight_pricing']['unit_weight_kg'] ?? null),
-                    'length' => $shipping?->length,
-                    'width' => $shipping?->width,
-                    'height' => $shipping?->height,
-                ],
+                'parcel' => $product->parcelMeasurements(),
                 'id' => $item->id,
                 'product_id' => $product->id,
                 'product_name' => $product->name,
