@@ -24,7 +24,17 @@ class ShippingCalculatorService
         // Check if CouriersPlease has credentials and configured dispatch origin
         if ($this->couriersPleaseService->isConfigured() && $this->couriersPleaseService->isDispatchOriginConfigured() && !empty(trim($suburb)) && !empty(trim($postcode))) {
             try {
-                $cpRates = $this->couriersPleaseService->getDomesticQuote(trim($suburb), trim($postcode), $items);
+                [$boxes, $legacy] = ParcelPlan::split($items);
+                $quoteItems = $legacy;
+                foreach ($boxes ?? [] as $box) {
+                    // CouriersPlease accepts up to ten of each parcel per row.
+                    while ($box['quantity'] > 0 && count($quoteItems) <= 10) {
+                        $quoteItems[] = ['quantity' => min(10, $box['quantity'])] + $box;
+                        $box['quantity'] -= 10;
+                    }
+                }
+                $cpRates = $boxes === null || count($quoteItems) > 10 ? []
+                    : $this->couriersPleaseService->getDomesticQuote(trim($suburb), trim($postcode), $quoteItems);
                 if (!empty($cpRates)) {
                     $rates = array_merge($rates, $cpRates);
                 }

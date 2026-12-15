@@ -117,10 +117,7 @@ const defaultInitialForm: ProductFormData = {
   stock_quantity: 0,
   low_stock_threshold: 10,
   weight_kg: '',
-  length_cm: '',
-  width_cm: '',
-  height_cm: '',
-  free_shipping: false,
+  packaging: null,
   meta_title: '',
   meta_description: '',
 };
@@ -230,10 +227,7 @@ const normalizeProduct = (p: any): ProductFormData => ({
   stock_quantity: typeof p.stock_quantity === 'number' ? p.stock_quantity : 0,
   low_stock_threshold: typeof p.low_stock_threshold === 'number' ? p.low_stock_threshold : 10,
   weight_kg: p.weight_kg ?? '',
-  length_cm: p.length_cm ?? '',
-  width_cm: p.width_cm ?? '',
-  height_cm: p.height_cm ?? '',
-  free_shipping: Boolean(p.free_shipping),
+  packaging: p.packaging ? { ...p.packaging, gsm: p.packaging.gsm ?? '', unit_g: p.packaging.unit_g ?? '' } : null,
   meta_title: p.meta_title || '',
   meta_description: p.meta_description || '',
 });
@@ -468,6 +462,20 @@ export const ProductForm: React.FC<ProductFormProps> = ({
       errs.safe_area_mm = 'Safe area cannot be negative.';
     }
 
+    const pack = formData.packaging;
+    if (pack) {
+      if (pack.mode === 'gsm' && !(Number(formData.width_mm) > 0 && Number(formData.height_mm) > 0)) {
+        errs.packaging = 'Enter the finished product width and height in mm before using GSM.';
+      }
+      for (const key of ['length', 'width', 'height'] as const) {
+        if (!pack[key] || pack[key] <= 0 || pack[key] > 105) errs['packaging.' + key] = 'Enter a dimension above 0 and up to 105 cm.';
+      }
+      if (!Number.isInteger(pack.capacity) || Number(pack.capacity) < 1) errs['packaging.capacity'] = 'Enter a positive whole number.';
+      if (pack.empty_g === '' || pack.empty_g < 0 || pack.empty_g >= 22000) errs['packaging.empty_g'] = 'Enter the empty box weight in grams.';
+      const field = pack.mode === 'gsm' ? 'gsm' : 'unit_g';
+      if (!(Number(pack[field]) > 0)) errs['packaging.' + field] = 'Enter a positive value.';
+      if (pack.mode === 'manual' && Number(pack.unit_g) + Number(pack.empty_g) > 22000) errs.packaging = 'One packed item exceeds the 22 kg parcel limit.';
+    }
     setErrors(errs);
 
     if (Object.keys(errs).length > 0) {
@@ -475,6 +483,8 @@ export const ProductForm: React.FC<ProductFormProps> = ({
         setCurrentTab('general');
       } else if (errs.base_price) {
         setCurrentTab('pricing');
+      } else if (Object.keys(errs).some(k => k.startsWith('packaging'))) {
+        setCurrentTab('inventory');
       } else if (errs.width_mm || errs.height_mm || errs.margin_mm || errs.bleed_mm || errs.safe_area_mm) {
         setCurrentTab('general');
       }
@@ -623,6 +633,11 @@ export const ProductForm: React.FC<ProductFormProps> = ({
       folding_pricing: formData.folding_pricing ?? null,
       weight_pricing: formData.weight_pricing ?? null,
       weight_kg: formData.weight_pricing?.unit_weight_kg || formData.weight_kg || 0.5,
+      packaging: formData.packaging ? {
+        ...formData.packaging,
+        unit_g: formData.packaging.mode === 'manual' ? formData.packaging.unit_g : null,
+        gsm: formData.packaging.mode === 'gsm' ? formData.packaging.gsm : null,
+      } : null,
       printing_pricing: formData.printing_pricing
         ? {
             ...formData.printing_pricing,
@@ -681,6 +696,7 @@ export const ProductForm: React.FC<ProductFormProps> = ({
             fieldErrors[key] = Array.isArray(result.errors[key]) ? result.errors[key][0] : result.errors[key];
           });
           setErrors(fieldErrors);
+          if (Object.keys(fieldErrors).some(k => k.startsWith('packaging'))) setCurrentTab('inventory');
         }
         throw new Error(result?.message || `Product save failed (HTTP ${res.status}).`);
       }
@@ -995,7 +1011,7 @@ export const ProductForm: React.FC<ProductFormProps> = ({
         {currentTab === 'inventory' && (
           <div className="space-y-6 animate-in fade-in duration-150">
             <ProductInventory formData={formData} setFormData={setFormData} />
-            <ProductShipping formData={formData} setFormData={setFormData} />
+            <ProductShipping formData={formData} setFormData={setFormData} errors={errors} />
           </div>
         )}
 

@@ -2,6 +2,7 @@
 
 namespace App\Services\Shipping\Carriers;
 
+use App\Services\Shipping\ParcelPlan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -23,7 +24,40 @@ class AustraliaPostService
             return null;
         }
 
-        // Estimate a single stacked parcel from server-side product measurements.
+        [$boxes, $legacy] = ParcelPlan::split($items);
+        if ($boxes === null) return [];
+        if (!$boxes) return $this->singleQuote($from, $postcode, $key, $items, $defaultKg);
+
+        // Only offer services that can carry every parcel in the order.
+        $totals = null;
+        $estimated = (bool) $legacy;
+        if ($legacy) {
+            $legacyRates = $this->singleQuote($from, $postcode, $key, $legacy, $defaultKg);
+            if (!$legacyRates) return $legacyRates;
+            $totals = array_column($legacyRates, null, 'id');
+        }
+        foreach ($boxes as $box) {
+            $estimated = $estimated || $box['estimated'];
+            $rates = $this->singleQuote($from, $postcode, $key, [['parcel' => $box, 'quantity' => 1]], $defaultKg);
+            if (!$rates) return $rates;
+            $current = array_column($rates, null, 'id');
+            $next = [];
+            foreach ($current as $id => $rate) {
+                if ($totals !== null && !isset($totals[$id])) continue;
+                $rate['price_inc_gst'] = round(($totals[$id]['price_inc_gst'] ?? 0) + $rate['price_inc_gst'] * $box['quantity'], 2);
+                if ($estimated && !str_contains($rate['name'], '(estimated parcel)')) {
+                    $rate['name'] .= ' (estimated parcel)';
+                }
+                $next[$id] = $rate;
+            }
+            $totals = $next;
+        }
+        return array_values($totals);
+    }
+
+    private function singleQuote(string $from, string $postcode, string $key, array $items, float $defaultKg): ?array
+    {
+        // Legacy items share the existing stacked estimate. Packed boxes arrive individually.
         $weight = $length = $width = $height = 0;
         $estimated = !$items || count($items) > 1;
         foreach ($items as $item) {
@@ -42,7 +76,7 @@ class AustraliaPostService
         $params = [
             'from_postcode' => $from, 'to_postcode' => $postcode,
             'length' => ceil($length ?: 30), 'width' => ceil($width ?: 22),
-            'height' => ceil($height ?: 10), 'weight' => ceil(($weight ?: $defaultKg) * 1000) / 1000,
+            'height' => ceil($height ?: 10), 'weight' => ceil(round(($weight ?: $defaultKg) * 1000, 8)) / 1000,
         ];
         $cacheKey = 'pac:'.hash('sha256', json_encode($params));
         try {

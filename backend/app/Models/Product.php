@@ -22,16 +22,25 @@ class Product extends Model
 
     public function parcelMeasurements(?array $print = null): array
     {
+        $pack = $this->packaging;
+        if ($pack && $pack['mode'] === 'manual') {
+            return $this->packedUnit($pack, (float) $pack['unit_g'], false);
+        }
         $shipping = $this->shipping;
         $weight = $shipping?->weight ?: ($this->weight_pricing['unit_weight_kg']
             ?? $this->printing_pricing['weight_pricing']['unit_weight_kg'] ?? null);
         $card = preg_match('/\bbusiness[ -]+cards?\b/i', $this->slug.' '.$this->name);
-        if ($card) {
+        if ($card || $pack) {
             // A print quantity counts individual cards. The pricing default (0.5 kg)
             // is not a per-card weight. Use the server-matched paper stock instead.
             $gsm = (float) ($print['gsm'] ?? 0);
             if ($gsm <= 0 && preg_match('/(\d+)\s*gsm\b/i', ($print['gsm_name'] ?? '').' '.($print['stock_name'] ?? ''), $match)) {
                 $gsm = (float) $match[1];
+            }
+            if ($pack) {
+                $grams = (float) $this->width_mm * (float) $this->height_mm
+                    * ($gsm > 0 ? $gsm : (float) $pack['gsm']) / 1_000_000;
+                return $this->packedUnit($pack, $grams, true);
             }
             $width = $this->width_mm > 0 ? (float) $this->width_mm : 90;
             $height = $this->height_mm > 0 ? (float) $this->height_mm : 55;
@@ -44,6 +53,19 @@ class Product extends Model
             'length' => $shipping?->length,
             'width' => $shipping?->width,
             'height' => $shipping?->height,
+        ];
+    }
+
+    private function packedUnit(array $pack, float $grams, bool $estimated): array
+    {
+        return [
+            'weight' => $grams / 1000,
+            'length' => (float) $pack['length'],
+            'width' => (float) $pack['width'],
+            'height' => (float) $pack['height'],
+            'empty_g' => (float) $pack['empty_g'],
+            'capacity' => (int) $pack['capacity'],
+            'estimated' => $estimated,
         ];
     }
 
@@ -93,6 +115,7 @@ class Product extends Model
         'print_layout',
         'folding_pricing',
         'printing_pricing',
+        'packaging',
         'weight_pricing',
 
         // SEO
@@ -122,6 +145,7 @@ class Product extends Model
         'artwork_module' => 'array',
         'folding_pricing' => 'array',
         'printing_pricing' => 'array',
+        'packaging' => 'array',
         'weight_pricing' => 'array',
 
         // Pricing

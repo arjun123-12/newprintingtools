@@ -262,10 +262,9 @@ export interface ProductFormData {
 
   // 10. Shipping
   weight_kg: number | '';
-  length_cm: number | '';
-  width_cm: number | '';
-  height_cm: number | '';
-  free_shipping: boolean;
+  packaging: null | ({
+    mode: 'gsm' | 'manual';
+  } & Record<'length' | 'width' | 'height' | 'empty_g' | 'unit_g' | 'gsm' | 'capacity', number | ''>);
 
   // 11. SEO
   meta_title: string;

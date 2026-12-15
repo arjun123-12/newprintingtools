@@ -63,13 +63,13 @@ class UpdateProductRequest extends FormRequest
                 'in:front,back,both,multi',
             ],
             'width_mm' => [
-                'sometimes',
+                'required_if:packaging.mode,gsm',
                 'nullable',
                 'numeric',
                 'gt:0',
             ],
             'height_mm' => [
-                'sometimes',
+                'required_if:packaging.mode,gsm',
                 'nullable',
                 'numeric',
                 'gt:0',
@@ -279,6 +279,7 @@ class UpdateProductRequest extends FormRequest
             'printing_pricing.sqm_pricing.sizes.*.height_mm' => ['required', 'numeric', 'gt:0'],
             'printing_pricing.weight_pricing' => ['sometimes', 'nullable', 'array'],
             'sqm_pricing' => ['sometimes', 'nullable', 'array'],
+            ...PackagingRules::rules(),
             'weight_pricing' => ['sometimes', 'nullable', 'array'],
 
             // Attributes and Dynamic Pricing Matrix

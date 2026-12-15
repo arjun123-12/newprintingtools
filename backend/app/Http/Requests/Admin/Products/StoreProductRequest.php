@@ -33,8 +33,8 @@ class StoreProductRequest extends FormRequest
             'category_ids.*' => ['exists:categories,id'],
             'product_type' => ['required', new Enum(ProductType::class)],
             'print_sides' => ['nullable', 'string', 'in:front,back,both,multi'],
-            'width_mm' => ['nullable', 'numeric', 'gt:0'],
-            'height_mm' => ['nullable', 'numeric', 'gt:0'],
+            'width_mm' => ['required_if:packaging.mode,gsm', 'nullable', 'numeric', 'gt:0'],
+            'height_mm' => ['required_if:packaging.mode,gsm', 'nullable', 'numeric', 'gt:0'],
             'margin_mm' => ['nullable', 'numeric', 'min:0'],
             'bleed_mm' => ['nullable', 'numeric', 'min:0'],
             'safe_area_mm' => ['nullable', 'numeric', 'min:0'],
@@ -168,6 +168,7 @@ class StoreProductRequest extends FormRequest
             'printing_pricing.sqm_pricing.sizes.*.height_mm' => ['required', 'numeric', 'gt:0'],
             'printing_pricing.weight_pricing' => ['nullable', 'array'],
             'sqm_pricing' => ['nullable', 'array'],
+            ...PackagingRules::rules(),
             'weight_pricing' => ['nullable', 'array'],
 
             // Attributes and Dynamic Pricing Matrix
