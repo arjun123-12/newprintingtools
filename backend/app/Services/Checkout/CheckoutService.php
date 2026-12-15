@@ -305,7 +305,7 @@ class CheckoutService
                 ?? null;
 
             $formattedItems[] = [
-                'parcel' => $product->parcelMeasurements(),
+                'parcel' => $product->parcelMeasurements($recalculatedPrice['printing_config_details'] ?? null),
                 'id' => $item->id,
                 'product_id' => $product->id,
                 'product_name' => $product->name,

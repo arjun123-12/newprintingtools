@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\Http;
 
 class CheckAustraliaPost extends Command
 {
-    protected $signature = 'auspost:check {postcode=0800} {--product= : Product name or slug} {--qty=* : Quantity for each cart line}';
+    protected $signature = 'auspost:check {postcode=0800} {--product= : Product name or slug} {--qty=* : Quantity for each cart line} {--gsm=* : Paper GSM for each cart line}';
     protected $description = 'Check PAC using a 1 kg sample or product measurements without booking a shipment';
 
     public function handle(AustraliaPostService $post): int
@@ -22,6 +22,11 @@ class CheckAustraliaPost extends Command
         $items = [];
         $product = $this->option('product');
         $quantities = $this->option('qty');
+        $stocks = $this->option('gsm');
+        if ($stocks && (count($stocks) !== count($quantities) || array_filter($stocks, fn ($v) => !is_numeric($v) || $v <= 0))) {
+            $this->error('Supply one positive --gsm per --qty.');
+            return self::FAILURE;
+        }
         if ($product || $quantities) {
             if (!$product || !$quantities || array_filter($quantities, fn ($q) => !ctype_digit($q) || (int) $q < 1)) {
                 $this->error('Provide --product and at least one positive --qty.');
@@ -32,8 +37,8 @@ class CheckAustraliaPost extends Command
                 $this->error('Use a unique product slug or exact product name.');
                 return self::FAILURE;
             }
-            $box = $matches->first()->parcelMeasurements();
-            foreach ($quantities as $qty) {
+            foreach ($quantities as $index => $qty) {
+                $box = $matches->first()->parcelMeasurements(['gsm' => $stocks[$index] ?? null]);
                 $items[] = ['quantity' => (int) $qty, 'parcel' => $box];
             }
         }

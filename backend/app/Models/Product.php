@@ -20,12 +20,27 @@ class Product extends Model
         return $this->hasOne(ProductShipping::class);
     }
 
-    public function parcelMeasurements(): array
+    public function parcelMeasurements(?array $print = null): array
     {
         $shipping = $this->shipping;
+        $weight = $shipping?->weight ?: ($this->weight_pricing['unit_weight_kg']
+            ?? $this->printing_pricing['weight_pricing']['unit_weight_kg'] ?? null);
+        $card = preg_match('/\bbusiness[ -]+cards?\b/i', $this->slug.' '.$this->name);
+        if ($card) {
+            // A print quantity counts individual cards. The pricing default (0.5 kg)
+            // is not a per-card weight. Use the server-matched paper stock instead.
+            $gsm = (float) ($print['gsm'] ?? 0);
+            if ($gsm <= 0 && preg_match('/(\d+)\s*gsm\b/i', ($print['gsm_name'] ?? '').' '.($print['stock_name'] ?? ''), $match)) {
+                $gsm = (float) $match[1];
+            }
+            $width = $this->width_mm > 0 ? (float) $this->width_mm : 90;
+            $height = $this->height_mm > 0 ? (float) $this->height_mm : 55;
+            // mm² × grams/m² → kg. Estimate 350 GSM when no stock is recorded.
+            $weight = $width * $height * ($gsm > 0 ? $gsm : 350) / 1_000_000_000;
+        }
         return [
-            'weight' => $shipping?->weight ?: ($this->weight_pricing['unit_weight_kg']
-                ?? $this->printing_pricing['weight_pricing']['unit_weight_kg'] ?? null),
+            'weight' => $weight,
+            'estimated' => (bool) $card,
             'length' => $shipping?->length,
             'width' => $shipping?->width,
             'height' => $shipping?->height,

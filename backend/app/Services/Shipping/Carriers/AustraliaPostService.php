@@ -34,7 +34,7 @@ class AustraliaPostService
             $l = (float) ($box['length'] ?? 0);
             $w = (float) ($box['width'] ?? 0);
             $h = (float) ($box['height'] ?? 0);
-            $estimated = $estimated || min($unit, $l, $w, $h) <= 0 || $qty > 1;
+            $estimated = $estimated || !empty($box['estimated']) || min($unit, $l, $w, $h) <= 0 || $qty > 1;
             $length = max($length, $l > 0 ? $l : 30);
             $width = max($width, $w > 0 ? $w : 22);
             $height += $h > 0 ? $h * $qty : 10;

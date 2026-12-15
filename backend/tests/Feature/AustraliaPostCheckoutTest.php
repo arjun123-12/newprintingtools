@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Models\Product;
+use App\Services\Shipping\Carriers\AustraliaPostService;
 use App\Services\Cart\CartService;
 use App\Services\Checkout\CheckoutService;
 use App\Services\Pricing\PricingCalculatorService;
@@ -12,6 +14,27 @@ use Tests\TestCase;
 
 class AustraliaPostCheckoutTest extends TestCase
 {
+    public function test_card_print_runs_use_paper_mass_instead_of_half_a_kilo_per_card(): void
+    {
+        config(['cache.default' => 'array', 'auspost.enabled' => true, 'auspost.key' => 'test', 'auspost.from' => '5095']);
+        Http::fake(['*' => Http::response(['services' => ['service' => [
+            ['code' => 'AUS_PARCEL_REGULAR', 'price' => '24.45'],
+        ]]])]);
+        $product = new Product(['name' => 'Standard Business Cards', 'width_mm' => 90,
+            'height_mm' => 55, 'weight_pricing' => ['unit_weight_kg' => 0.5]]);
+        $product->setRelation('shipping', null);
+        $items = [
+            ['quantity' => 1000, 'parcel' => $product->parcelMeasurements(['gsm' => 350])],
+            ['quantity' => 100, 'parcel' => $product->parcelMeasurements(['gsm_name' => '250 GSM'])],
+        ];
+        $rates = app(AustraliaPostService::class)->quote('0800', $items, 1);
+        Http::assertSent(fn ($request) => (float) $request['weight'] === 1.857 && $request['to_postcode'] === '0800');
+        self::assertSame(24.45, $rates[0]['price_inc_gst']);
+        self::assertSame($items[0]['parcel']['weight'], $product->parcelMeasurements()['weight']);
+        $product->name = 'Canvas Print';
+        self::assertSame(0.5, $product->parcelMeasurements()['weight']);
+    }
+
     public function test_pac_uses_product_measurements_and_caches_only_matching_quotes(): void
     {
         config(['cache.default' => 'array', 'auspost.enabled' => true, 'auspost.key' => 'test', 'auspost.from' => '5095']);
