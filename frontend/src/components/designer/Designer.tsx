@@ -418,6 +418,7 @@ export default function Designer({
   const adminTemplateReadyRef = useRef(false);
   const loadSequenceRef = useRef<number>(0);
   const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const applyingTemplateRef = useRef(false);
   const scheduleAutosaveRef = useRef<() => void>(() => { });
   const handleSaveDraftRef = useRef<() => Promise<void>>(async () => { });
   const saveInProgressRef = useRef<boolean>(false);
@@ -1399,8 +1400,9 @@ export default function Designer({
       if (forCart) throw new Error('Wait for the template to finish loading.');
       return;
     }
-    if (switchingPageRef.current) {
+    if (switchingPageRef.current || applyingTemplateRef.current) {
       if (forCart) throw new Error('Wait for the artwork page to finish loading.');
+      scheduleAutosaveRef.current();
       return;
     }
     // If we're in admin-template mode, delegate to the admin template save logic
@@ -1510,83 +1512,77 @@ export default function Designer({
         setSaveStatus('saving');
         setSaveError(null);
 
-        try {
-          const activePage = updatedPages[activePageIndex] || updatedPages[0];
-          const thumbnailUrl = activePage?.thumbnail || null;
+        const activePage = updatedPages[activePageIndex] || updatedPages[0];
+        const thumbnailUrl = activePage?.thumbnail || null;
 
-          const savedArtwork = await designerService.saveArtworkDraft(
-            artworkIdRef.current,
-            {
-              product_id: currentProductId,
-              template_id: designTemplateIdRef.current,
-              design_template_id: designTemplateIdRef.current,
-              name: currentName,
-              canvas_json: allPagesJson,
-              document_settings: currentDocument,
-              width_px: currentDimensions.widthPx,
-              height_px: currentDimensions.heightPx,
-              dpi: currentDocument.dpi || 300,
-              unit: currentDocument.unit || 'mm',
-              bleed: currentDocument.bleed ?? 3,
-              safe_area: currentDocument.safeArea ?? 3,
-              thumbnail_url: thumbnailUrl,
-            }
-          );
+        const savedArtwork = await designerService.saveArtworkDraft(
+          artworkIdRef.current,
+          {
+            product_id: currentProductId,
+            template_id: designTemplateIdRef.current,
+            design_template_id: designTemplateIdRef.current,
+            name: currentName,
+            canvas_json: allPagesJson,
+            document_settings: currentDocument,
+            width_px: currentDimensions.widthPx,
+            height_px: currentDimensions.heightPx,
+            dpi: currentDocument.dpi || 300,
+            unit: currentDocument.unit || 'mm',
+            bleed: currentDocument.bleed ?? 3,
+            safe_area: currentDocument.safeArea ?? 3,
+            thumbnail_url: thumbnailUrl,
+          }
+        );
 
-          artworkIdRef.current = savedArtwork.id;
-          readyArtworkIdRef.current = savedArtwork.id;
-          setOpeningArtwork({ id: savedArtwork.id, ready: true });
-          lastSavedPayloadFingerprintRef.current = payloadFingerprint;
-          setCurrentArtworkId(savedArtwork.id);
-          designerService.rememberArtworkId(
-            currentProductId,
+        artworkIdRef.current = savedArtwork.id;
+        readyArtworkIdRef.current = savedArtwork.id;
+        setOpeningArtwork({ id: savedArtwork.id, ready: true });
+        lastSavedPayloadFingerprintRef.current = payloadFingerprint;
+        setCurrentArtworkId(savedArtwork.id);
+        designerService.rememberArtworkId(
+          currentProductId,
+          savedArtwork.id
+        );
+
+        if (orderId && orderItemId && linkedOrderArtworkIdRef.current !== savedArtwork.id) {
+          await manualOrderService.attachArtwork(
+            orderId,
+            orderItemId,
             savedArtwork.id
           );
-
-          if (orderId && orderItemId && linkedOrderArtworkIdRef.current !== savedArtwork.id) {
-            await manualOrderService.attachArtwork(
-              orderId,
-              orderItemId,
-              savedArtwork.id
-            );
-            linkedOrderArtworkIdRef.current = savedArtwork.id;
-          }
-
-          // Update URL so reopening/reloading restores this exact artwork
-          if (typeof window !== 'undefined' && savedArtwork.id) {
-            const currentUrl = new URL(window.location.href);
-            if (currentUrl.searchParams.get('artworkId') !== savedArtwork.id) {
-              currentUrl.searchParams.set('artworkId', savedArtwork.id);
-              window.history.replaceState({}, '', currentUrl.toString());
-            }
-          }
-
-          setSaveStatus('saved');
-          setSaveError(null);
-          setLastSavedAt(new Date());
-        } catch (error) {
-          const message =
-            error instanceof Error
-              ? error.message
-              : 'Artwork could not be saved.';
-
-          console.error('Artwork autosave failed:', error);
-          setSaveStatus('error');
-          setSaveError(message);
-          if (forCart) throw new Error(message);
-
-          // Stop retrying until the user makes another change or manually presses Save.
-          saveQueuedRef.current = false;
-          return;
+          linkedOrderArtworkIdRef.current = savedArtwork.id;
         }
+
+        // Update URL so reopening/reloading restores this exact artwork
+        if (typeof window !== 'undefined' && savedArtwork.id) {
+          const currentUrl = new URL(window.location.href);
+          if (currentUrl.searchParams.get('artworkId') !== savedArtwork.id) {
+            currentUrl.searchParams.set('artworkId', savedArtwork.id);
+            window.history.replaceState({}, '', currentUrl.toString());
+          }
+        }
+
+        setSaveStatus('saved');
+        setSaveError(null);
+        setLastSavedAt(new Date());
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Artwork could not be saved.';
+
+      console.error('Artwork autosave failed:', error);
+      setSaveStatus('error');
+      setSaveError(message);
+      if (forCart) throw new Error(message);
+    } finally {
+      saveInProgressRef.current = false;
       // Changes made while this request was in flight need a follow-up save,
       // but let them settle first instead of immediately posting again.
       if (saveQueuedRef.current) {
         saveQueuedRef.current = false;
         scheduleAutosaveRef.current();
       }
-    } finally {
-      saveInProgressRef.current = false;
     }
   }, [handleSaveAdminTemplate, mode, templateId, artworkIdProp, orderId, orderItemId, uploadBase64ImagesInCanvas, uploadBase64ImagesInPages, getCurrentPagesState, activePageIndex]);
 
@@ -1639,9 +1635,9 @@ export default function Designer({
 
     autosaveTimerRef.current = setTimeout(() => {
       autosaveTimerRef.current = null;
-      void handleSaveDraft();
+      void handleSaveDraftRef.current();
     }, AUTOSAVE_DELAY_MS);
-  }, [handleSaveDraft]);
+  }, []);
 
   useEffect(() => {
     scheduleAutosaveRef.current = scheduleAutosave;
@@ -2248,6 +2244,10 @@ export default function Designer({
         setSaveError(err.message || 'Could not publish template.');
       } finally {
         saveInProgressRef.current = false;
+        if (saveQueuedRef.current) {
+          saveQueuedRef.current = false;
+          scheduleAutosaveRef.current();
+        }
       }
       return;
     }
@@ -2363,7 +2363,7 @@ export default function Designer({
   }, [handleSaveAdminTemplate, mode, uploadBase64ImagesInCanvas, replaceEmbeddedImageSourcesInJson]);
 
   // Template apply handler (tracks design_template_id, applies dynamic artwork configuration, updates pages, and triggers autosave)
-  const handleApplyTemplate = useCallback(async (template: DesignerTemplate | any) => {
+  const loadSelectedTemplate = useCallback(async (template: DesignerTemplate | any) => {
     designTemplateIdRef.current = String(template.id);
     const templateTitle = template.title || template.name;
     if (templateTitle) {
@@ -2509,8 +2509,20 @@ export default function Designer({
       }
     }
 
+  }, []);
+
+  const handleApplyTemplate = useCallback(async (template: DesignerTemplate) => {
+    if (switchingPageRef.current || applyingTemplateRef.current) {
+      throw new Error('Wait for the current page to finish loading.');
+    }
+    applyingTemplateRef.current = true;
+    try {
+      await loadSelectedTemplate(template);
+    } finally {
+      applyingTemplateRef.current = false;
+    }
     scheduleAutosave();
-  }, [scheduleAutosave]);
+  }, [loadSelectedTemplate, scheduleAutosave]);
 
   // Export handlers
   const handleExportPdf = useCallback(async () => {
