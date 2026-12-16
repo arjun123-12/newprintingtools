@@ -3,12 +3,6 @@ import type { PageData } from '../controls/PageManagerTray';
 import { calculateCanvasDimensions } from './dimensions';
 import { buildResizedDocumentSettings, transformCanvasJsonWithResize, type ResizeTargetSpec } from './resizeEngine';
 
-export interface TemplateFramePicker {
-  selected: ResizeTargetSpec | null;
-  current: ResizeTargetSpec;
-  onChange: (frame: ResizeTargetSpec | null) => void;
-}
-
 export function currentFrame(dims: CanvasDimensions, name?: string): ResizeTargetSpec {
   return {
     name: name || 'Current canvas',

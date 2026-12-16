@@ -103,7 +103,7 @@ export default function AdminDashboardPage() {
       {/* Header */}
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Operations Dashboard</h1>
-        <p className="text-slate-400 text-sm mt-1">
+        <p className="text-slate-600 text-sm mt-1">
           {new Date().toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
           &nbsp;·&nbsp;Real-time overview of revenue, production, and dispatch.
         </p>
@@ -117,11 +117,11 @@ export default function AdminDashboardPage() {
             className={`rounded-xl border bg-gradient-to-br p-5 space-y-3 ${m.color}`}
           >
             <div className="flex items-center justify-between">
-              <p className="text-xs font-medium text-slate-400 uppercase tracking-wider">{m.label}</p>
+              <p className="text-xs font-semibold text-slate-700 uppercase tracking-wider">{m.label}</p>
               <div className="p-2 rounded-lg bg-slate-800/60">{m.icon}</div>
             </div>
-            <p className="text-3xl font-bold text-white">{m.value}</p>
-            <p className={`text-xs font-medium ${m.positive ? 'text-emerald-400' : 'text-red-400'}`}>
+            <p className="text-3xl font-bold text-slate-950">{m.value}</p>
+            <p className={`text-xs font-semibold ${m.positive ? 'text-emerald-800' : 'text-red-800'}`}>
               {m.positive ? '▲' : '▼'} {m.change}
             </p>
           </div>

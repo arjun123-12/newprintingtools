@@ -344,12 +344,9 @@ export default function Designer({
   const [isPreviewOpen, setIsPreviewOpen] = useState<boolean>(false);
   const [isCustomSizeOpen, setIsCustomSizeOpen] = useState<boolean>(false);
   const [isResizeModalOpen, setIsResizeModalOpen] = useState<boolean>(false);
-  // Undefined follows the last explicit canvas resize. Null requests the template's original size.
-  const [frameOverride, setFrameOverride] = useState<ResizeTargetSpec | null | undefined>();
-  const canvasFrame = currentFrame(dimensions, documentSettings.selectedSizeName);
-  const templateFrame = frameOverride === undefined
-    ? (documentSettings.selectedSizeName ? canvasFrame : null)
-    : frameOverride;
+  const templateFrame = documentSettings.selectedSizeName
+    ? currentFrame(dimensions, documentSettings.selectedSizeName)
+    : null;
   const [resizeWarnings, setResizeWarnings] = useState<ResizeWarning[]>([]);
   const [productName, setProductName] = useState<string>('');
   const [productAutoResize, setProductAutoResize] = useState<ProductAutoResizeConfig | null>(null);
@@ -969,7 +966,6 @@ export default function Designer({
       dimensionsRef.current = nextDims;
       pagesRef.current = updatedPagesSnapshot;
       setDocumentSettings(nextDoc);
-      setFrameOverride(undefined);
       setDimensions(nextDims);
       setPages(updatedPagesSnapshot);
 
@@ -3038,7 +3034,7 @@ export default function Designer({
           selected={selected}
           productId={productId ?? ''}
           onApplyTemplate={handleApplyTemplate}
-          framePicker={{ current: canvasFrame, selected: templateFrame, onChange: setFrameOverride }}
+          frame={templateFrame}
         />
 
         {/* Center Canvas Area with Live Zone Alert Banners */}
@@ -3213,7 +3209,6 @@ export default function Designer({
         onClose={() => setIsCustomSizeOpen(false)}
         currentSettings={documentSettings}
         onApply={settings => {
-          setFrameOverride(undefined);
           handleUpdateDocumentSettings({ ...settings, selectedSizeName: 'Custom' });
         }}
       />
