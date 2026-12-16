@@ -249,6 +249,20 @@ class AttendanceController extends Controller
         ]);
     }
 
+    public function employeeDays(Request $request): JsonResponse
+    {
+        abort_if($request->user()->isStaff(), 403);
+        $filters = $request->validate([
+            'month' => ['required', 'date_format:Y-m', 'after_or_equal:1900-01', 'before_or_equal:'.now('Australia/Adelaide')->format('Y-m')],
+            'employee_id' => ['nullable', 'integer', 'min:1'],
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'data' => $this->attendanceService->employeeDays($filters['month'], $filters['employee_id'] ?? null),
+        ])->header('Cache-Control', 'private, no-store');
+    }
+
     /**
      * Summary statistics for admin attendance dashboard.
      */

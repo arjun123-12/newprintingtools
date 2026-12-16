@@ -4,6 +4,9 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { apiClient } from '@/services/api/client';
 import { API_ENDPOINTS } from '@/services/api/endpoints';
 import { ATTENDANCE_TIME_ZONE, attendanceToday } from '@/utils/attendanceDate';
+import { useAuth } from '@/context/AuthContext';
+import { isSuperAdmin } from '@/utils/adminPermissions';
+import { CalendarDays, ChevronLeft, ChevronRight, Table2 } from 'lucide-react';
 
 interface UserInfo {
   id: number;
@@ -94,6 +97,10 @@ function formatDate(dateStr: string | null | undefined): string {
 }
 
 export default function AdminAttendancePage() {
+  const { user } = useAuth();
+  const canViewDays = isSuperAdmin(user) && user?.role !== 'staff';
+  const [history, setHistory] = useState<{ employee?: number; month: string } | null>(null);
+  const showingDays = canViewDays && !!history;
   const [attendances, setAttendances] = useState<AttendanceItem[]>([]);
   const [summary, setSummary] = useState<SummaryStats | null>(null);
   const [pagination, setPagination] = useState<PaginationMeta>({
@@ -154,20 +161,22 @@ export default function AdminAttendancePage() {
   );
 
   useEffect(() => {
+    if (showingDays) return;
     setLoading(true);
     const delayDebounce = setTimeout(() => {
       void fetchAttendances(1);
     }, 250);
     return () => clearTimeout(delayDebounce);
-  }, [fetchAttendances]);
+  }, [fetchAttendances, showingDays]);
 
   const currentPage = pagination.current_page;
   useEffect(() => {
+    if (showingDays) return;
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') void fetchAttendances(currentPage);
     }, 15000);
     return () => clearInterval(timer);
-  }, [fetchAttendances, currentPage]);
+  }, [fetchAttendances, currentPage, showingDays]);
 
   const handleRefresh = () => {
     setRefreshing(true);
@@ -226,6 +235,10 @@ export default function AdminAttendancePage() {
     }
   };
 
+  if (canViewDays && history) {
+    return <EmployeeDays key={user?.id} initial={history} onBack={() => setHistory(null)} badge={renderStatusBadge} />;
+  }
+
   return (
     <div className="space-y-6 p-6 sm:p-8">
       {/* Page Title & Action Bar */}
@@ -239,6 +252,13 @@ export default function AdminAttendancePage() {
           </p>
         </div>
 
+        <div className="flex flex-wrap items-center gap-2">
+        {canViewDays && (
+          <button type="button" onClick={() => setHistory({ month: (selectedDate || attendanceToday()).slice(0, 7) })}
+            className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700">
+            <Table2 size={16} /> Employee history
+          </button>
+        )}
         <button
           type="button"
           onClick={handleRefresh}
@@ -257,6 +277,7 @@ export default function AdminAttendancePage() {
           </svg>
           <span>Refresh</span>
         </button>
+        </div>
       </div>
 
       {/* KPI Overview Cards */}
@@ -401,12 +422,13 @@ export default function AdminAttendancePage() {
                 <th scope="col" className="px-4 py-3">Status</th>
                 <th scope="col" className="px-4 py-3">Last login</th>
                 <th scope="col" className="px-4 py-3">Last logout</th>
+                {canViewDays && <th scope="col" className="px-4 py-3 text-right">Daily records</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {loading || !summary?.staff_statuses?.length ? (
                 <tr>
-                  <td colSpan={4} className="px-6 py-5 text-slate-500">
+                  <td colSpan={canViewDays ? 5 : 4} className="px-6 py-5 text-slate-500">
                     {loading ? 'Loading staff status…' : summary?.staff_statuses ? 'No active staff accounts.' : 'Staff status could not be loaded.'}
                   </td>
                 </tr>
@@ -423,6 +445,15 @@ export default function AdminAttendancePage() {
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 text-slate-600">{formatTime(staff.login_at)}</td>
                   <td className="whitespace-nowrap px-4 py-3 text-slate-600">{formatTime(staff.logout_at)}</td>
+                  {canViewDays && (
+                    <td className="whitespace-nowrap px-4 py-3 text-right">
+                      <button type="button" aria-label={`View history for ${staff.name}`}
+                        onClick={() => setHistory({ employee: staff.id, month: (selectedDate || attendanceToday()).slice(0, 7) })}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50">
+                        <CalendarDays size={14} /> View history
+                      </button>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -610,6 +641,131 @@ export default function AdminAttendancePage() {
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+interface EmployeeMonth {
+  employees: { id: number; name: string; email: string; is_active: boolean }[];
+  employee_id: number | null;
+  month: string;
+  days: (Pick<AttendanceItem, 'date' | 'login_at' | 'logout_at' | 'active_seconds' | 'idle_seconds' | 'break_seconds' | 'working_seconds'> & {
+    sessions: number;
+    status: AttendanceItem['effective_status'] | 'no_record';
+  })[];
+}
+
+function EmployeeDays({ initial, onBack, badge }: {
+  initial: { employee?: number; month: string };
+  onBack: () => void;
+  badge: (status: AttendanceItem['effective_status']) => React.ReactNode;
+}) {
+  const currentMonth = attendanceToday().slice(0, 7);
+  const [month, setMonth] = useState(initial.month > currentMonth ? currentMonth : initial.month);
+  const [employee, setEmployee] = useState(initial.employee);
+  const [report, setReport] = useState<EmployeeMonth | null>(null);
+  const [refresh, setRefresh] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setFailed(false);
+    apiClient.get<{ data: EmployeeMonth }>(API_ENDPOINTS.ADMIN_EMPLOYEE_DAYS, {
+      params: { month, employee_id: employee }, signal: controller.signal,
+    }).then(({ data }) => {
+      if (!controller.signal.aborted) setReport(data.data);
+    }).catch(() => {
+      if (!controller.signal.aborted) setFailed(true);
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
+    });
+    return () => controller.abort();
+  }, [month, employee, refresh]);
+
+  const selected = employee ?? report?.employee_id;
+  const matches = report && report.month === month && report.employee_id === selected;
+  const days = matches && !failed ? report.days : [];
+  const total = (field: 'working_seconds' | 'idle_seconds' | 'active_seconds' | 'break_seconds') =>
+    formatDurationHuman(days.reduce((sum, day) => sum + day[field], 0));
+  const shift = (offset: number) => {
+    const [year, number] = month.split('-').map(Number);
+    setMonth(new Date(Date.UTC(year, number - 1 + offset, 1)).toISOString().slice(0, 7));
+  };
+  const button = 'inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40';
+
+  return (
+    <div className="min-w-0 space-y-5 p-4 sm:p-8">
+      <button type="button" onClick={onBack} className="inline-flex items-center gap-1 text-sm font-medium text-blue-700">
+        <ChevronLeft size={16} /> Employee Attendance
+      </button>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Employee history</h1>
+          <p className="mt-1 text-sm text-slate-600">Daily totals in Adelaide time. Working hours include idle time and exclude breaks.</p>
+        </div>
+        <button type="button" className={button} disabled={loading} onClick={() => setRefresh(value => value + 1)}>Refresh</button>
+      </div>
+      <div className="flex flex-wrap items-end gap-4 rounded-2xl border border-slate-200 bg-white p-4">
+        <label className="min-w-0 flex-1 basis-64 text-xs font-semibold text-slate-700">Employee
+          <select className="mt-1.5 block h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900"
+            value={selected ?? ''} onChange={event => setEmployee(Number(event.target.value))}>
+            {!report?.employees.length && <option value="">{loading ? 'Loading…' : 'No employees'}</option>}
+            {report?.employees.map(person => (
+              <option key={person.id} value={person.id}>{person.name} · {person.email}{person.is_active ? '' : ' (inactive)'}</option>
+            ))}
+          </select>
+        </label>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button type="button" className={button} aria-label="Previous month" disabled={month <= '1900-01'} onClick={() => shift(-1)}><ChevronLeft size={16} /></button>
+          <input type="month" aria-label="Attendance month" min="1900-01" max={currentMonth} value={month}
+            onChange={event => {
+              const value = event.target.value;
+              if (value && event.target.validity.valid && value <= currentMonth) setMonth(value);
+            }} className="h-10 rounded-lg border border-slate-300 px-2 text-sm font-medium text-slate-900" />
+          <button type="button" className={button} aria-label="Next month" disabled={month >= currentMonth} onClick={() => shift(1)}><ChevronRight size={16} /></button>
+          <button type="button" className={button} onClick={() => setMonth(currentMonth)}>This month</button>
+        </div>
+      </div>
+      {failed ? <p role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-800">Could not load attendance. Refresh to try again.</p>
+        : loading || !matches ? <p role="status" className="text-sm text-slate-600">Loading daily records…</p>
+        : !days.length ? <p className="text-sm text-slate-600">No staff accounts found.</p> : <>
+          <dl className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+            {[
+              ['Days logged in', days.filter(day => day.sessions > 0).length],
+              ['Working hours', total('working_seconds')], ['Active time', total('active_seconds')],
+              ['Idle time', total('idle_seconds')], ['Breaks', total('break_seconds')],
+            ].map(([label, value]) => <div key={label} className="rounded-xl border border-slate-200 bg-white p-4">
+              <dt className="text-xs font-medium text-slate-600">{label}</dt>
+              <dd className="mt-1 text-xl font-bold tabular-nums text-slate-900">{value}</dd>
+            </div>)}
+          </dl>
+          <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
+            <table className="w-full whitespace-nowrap text-left text-sm tabular-nums text-slate-700">
+              <caption className="sr-only">Daily attendance by employee for {month}</caption>
+              <thead className="bg-slate-50 text-xs text-slate-700"><tr>
+                {['Date', 'Last status', 'First login', 'Last logout', 'Sessions', 'Active', 'Idle', 'Breaks', 'Working'].map(label =>
+                  <th key={label} scope="col" className="px-4 py-3">{label}</th>)}
+              </tr></thead>
+              <tbody className="divide-y divide-slate-100">
+                {days.map(day => <tr key={day.date} className="hover:bg-blue-50/40">
+                  <th scope="row" className="px-4 py-3 font-medium text-slate-900">{formatDate(day.date)}</th>
+                  {day.status === 'no_record' ? <td colSpan={8} className="px-4 py-3 text-xs text-slate-500">No record</td> : <>
+                    <td className="px-4 py-3">{badge(day.status)}</td>
+                    <td className="px-4 py-3">{formatTime(day.login_at)}</td>
+                    <td className="px-4 py-3">{formatTime(day.logout_at)}</td>
+                    <td className="px-4 py-3">{day.sessions}</td>
+                    <td className="px-4 py-3">{formatDurationHuman(day.active_seconds)}</td>
+                    <td className="px-4 py-3">{formatDurationHuman(day.idle_seconds)}</td>
+                    <td className="px-4 py-3">{formatDurationHuman(day.break_seconds)}</td>
+                    <td className="px-4 py-3 font-semibold text-blue-800">{formatDurationHuman(day.working_seconds)}</td>
+                  </>}
+                </tr>)}
+              </tbody>
+            </table>
+          </div>
+        </>}
     </div>
   );
 }

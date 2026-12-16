@@ -1,4 +1,5 @@
 'use client';
+import { TemplateCreatedDate } from './TemplateCreatedDate';
 
 import React from 'react';
 import Link from 'next/link';
@@ -143,6 +144,7 @@ export const TemplateCard: React.FC<TemplateCardProps> = ({
           >
             {template.name}
           </Link>
+          <TemplateCreatedDate createdAt={template.created_at} />
           <div className="text-[11px] text-gray-500 mt-1">
             {template.categories && template.categories.length > 0 ? (
               <div className="flex flex-wrap gap-1 mt-0.5">

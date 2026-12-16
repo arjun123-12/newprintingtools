@@ -88,5 +88,6 @@ export const API_ENDPOINTS = {
   ATTENDANCE_LOGOUT: '/attendance/logout',
   ADMIN_ATTENDANCES: '/admin/attendances',
   ADMIN_ATTENDANCES_SUMMARY: '/admin/attendances/summary',
+  ADMIN_EMPLOYEE_DAYS: '/admin/attendances/employee-days',
 } as const;
 

@@ -1100,6 +1100,8 @@ Route::middleware(['auth:sanctum', 'admin.access'])
         Route::middleware('permission:attendance')->prefix('attendances')->group(function () {
             Route::get('/', [\App\Http\Controllers\Api\V1\Attendance\AttendanceController::class, 'adminIndex']);
             Route::get('/summary', [\App\Http\Controllers\Api\V1\Attendance\AttendanceController::class, 'adminSummary']);
+            Route::get('/employee-days', [\App\Http\Controllers\Api\V1\Attendance\AttendanceController::class, 'employeeDays'])
+                ->middleware('require.super_admin');
         });
     });
 Route::prefix('client-brief-auth')->group(function () {

@@ -1,4 +1,5 @@
 'use client';
+import { TemplateCreatedDate } from './TemplateCreatedDate';
 
 import React from 'react';
 import Link from 'next/link';
@@ -105,6 +106,7 @@ export const TemplateTable: React.FC<TemplateTableProps> = ({
                         >
                           {template.name}
                         </Link>
+                        <TemplateCreatedDate createdAt={template.created_at} />
                         <span className="text-[11px] text-gray-400 block mt-0.5">
                           ID: {template.id.slice(0, 8)}…
                         </span>

@@ -366,6 +366,55 @@ class AttendanceService
         });
     }
 
+    public function employeeDays(string $month, ?int $employeeId): array
+    {
+        $staff = User::where('role', User::ROLE_STAFF)
+            ->orderByDesc('is_active')->orderBy('name')->orderBy('id')
+            ->get(['id', 'name', 'email', 'is_active']);
+        $employee = $employeeId === null ? $staff->first() : $staff->firstWhere('id', $employeeId);
+        abort_if($employeeId !== null && !$employee, 404);
+        $report = ['employees' => $staff, 'employee_id' => $employee?->id, 'month' => $month, 'days' => []];
+        if (!$employee) return $report;
+
+        $start = Carbon::createFromFormat('!Y-m', $month, self::TIMEZONE);
+        $now = now(self::TIMEZONE);
+        $end = $start->copy()->endOfMonth()->min($now)->copy()->startOfDay();
+        $sessions = Attendance::with('breaks')->where('user_id', $employee->id)
+            ->whereBetween('date', [$start->toDateString(), $end->toDateString()])
+            ->orderBy('login_at')->orderBy('id')->get()
+            ->groupBy(fn (Attendance $row) => $row->date->toDateString());
+
+        for ($day = $end->copy(); $day->gte($start); $day->subDay()) {
+            $date = $day->toDateString();
+            $rows = $sessions->get($date, collect());
+            $cutoff = $day->copy()->addDay()->min($now);
+            $breaks = 0;
+            foreach ($rows as $row) {
+                $completed = $running = 0;
+                foreach ($row->breaks as $break) {
+                    if ($break->ended_at) {
+                        $completed += $break->elapsedSecondsAt($break->ended_at);
+                    } elseif (!$row->logout_at) {
+                        $running += $break->elapsedSecondsAt($cutoff);
+                    }
+                }
+                $breaks += max($row->break_seconds, $completed) + $running;
+            }
+            $report['days'][] = [
+                'date' => $date,
+                'sessions' => $rows->count(),
+                'login_at' => $rows->first()?->login_at,
+                'logout_at' => $rows->last()?->logout_at,
+                'status' => $rows->last()?->effective_status ?? 'no_record',
+                'active_seconds' => $rows->sum('active_seconds'),
+                'idle_seconds' => $rows->sum('idle_seconds'),
+                'working_seconds' => $rows->sum('working_seconds'),
+                'break_seconds' => $breaks,
+            ];
+        }
+        return $report;
+    }
+
     /**
      * Get aggregate statistics for the admin dashboard (e.g. today's metrics).
      */
