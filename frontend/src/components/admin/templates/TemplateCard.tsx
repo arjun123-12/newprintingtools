@@ -26,6 +26,12 @@ export const TemplateCard: React.FC<TemplateCardProps> = ({
   const router = useRouter();
   const productName = template.product?.name || 'Unassigned';
   const imgUrl = template.thumbnail_url;
+  const dimensions = [
+    [template.width_mm, template.height_mm],
+    [template.artwork_config?.width, template.artwork_config?.height],
+    [template.product?.width_mm, template.product?.height_mm],
+  ].find(([width, height]) => Number(width) > 0 && Number(height) > 0);
+  const ratio = dimensions ? `${Number(dimensions[0])} / ${Number(dimensions[1])}` : '4 / 3';
   const designerUrl = template.product_id
     ? `/admin/designer?productId=${template.product_id}&templateId=${template.id}`
     : null;
@@ -56,7 +62,7 @@ export const TemplateCard: React.FC<TemplateCardProps> = ({
     >
       {/* Thumbnail */}
       <div
-        className="aspect-[4/3] bg-gray-100 relative overflow-hidden flex items-center justify-center border-b border-gray-100"
+        className="relative w-full bg-gray-50 pt-11 border-b border-gray-100"
       >
         {/* Selection Checkbox */}
         {onToggleSelect && (
@@ -76,12 +82,15 @@ export const TemplateCard: React.FC<TemplateCardProps> = ({
         {imgUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
-            src={`${formatImageUrl(imgUrl)}?v=${template.updated_at || Date.now()}`}
+            src={`${formatImageUrl(imgUrl)}${template.updated_at ? `?v=${encodeURIComponent(template.updated_at)}` : ''}`}
             alt={template.name}
-            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+            style={{ aspectRatio: `auto ${ratio}` }}
+            className="block w-full h-auto object-contain"
           />
         ) : (
-          <LayoutTemplate className="w-8 h-8 text-gray-300" />
+          <div className="grid place-items-center" style={{ aspectRatio: ratio }}>
+            <LayoutTemplate className="w-8 h-8 text-gray-300" />
+          </div>
         )}
 
         <div className={`absolute top-2 ${onToggleSelect ? 'left-8' : 'left-2'}`}>
