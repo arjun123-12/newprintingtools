@@ -133,37 +133,29 @@ export const TemplateCard: React.FC<TemplateCardProps> = ({
       </div>
 
       {/* Info */}
-      <div className="p-4 flex-1 flex flex-col justify-between space-y-3">
-        <div>
-          <span className="text-[10px] font-bold uppercase tracking-wider text-blue-600">
+      <div className="px-3 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+          <span className="min-w-0 break-words text-[10px] font-semibold uppercase leading-4 tracking-wide text-blue-700">
             {productName}
           </span>
-          <Link
-            href={`/admin/templates/${template.id}/edit`}
-            className="block text-xs font-bold text-gray-900 hover:text-blue-600 transition-colors line-clamp-1 mt-0.5"
-          >
-            {template.name}
-          </Link>
-          <TemplateCreatedDate createdAt={template.created_at} />
-          <div className="text-[11px] text-gray-500 mt-1">
-            {template.categories && template.categories.length > 0 ? (
-              <div className="flex flex-wrap gap-1 mt-0.5">
-                {template.categories.map((c) => (
-                  <span
-                    key={c.id}
-                    className="inline-block px-1.5 py-0.5 rounded text-[10px] bg-slate-100 text-slate-700 font-medium border border-slate-200/60"
-                  >
-                    {c.name}
-                  </span>
-                ))}
-              </div>
-            ) : (
-              <span>Category: {template.category || 'General'}</span>
-            )}
+          <div className="flex min-w-0 flex-wrap gap-1">
+            {(template.categories?.length ? template.categories : [{ id: 'default', name: template.category || 'General' }]).map(c => (
+              <span key={c.id} className="max-w-full break-words rounded bg-slate-100 px-1.5 text-[10px] font-medium leading-4 text-slate-600">
+                {c.name}
+              </span>
+            ))}
           </div>
         </div>
+        <Link
+          href={`/admin/templates/${template.id}/edit`}
+          title={template.name}
+          className="mt-1 block truncate text-[13px] font-bold leading-5 text-slate-900 transition-colors hover:text-blue-700"
+        >
+          {template.name}
+        </Link>
+        <TemplateCreatedDate createdAt={template.created_at} />
 
-        <div className="flex items-center justify-between pt-2 border-t border-gray-100 text-xs">
+        <div className="mt-2 flex items-center justify-between border-t border-slate-100 pt-1.5 text-xs">
           {designerUrl ? (
             <Link
               href={designerUrl}
