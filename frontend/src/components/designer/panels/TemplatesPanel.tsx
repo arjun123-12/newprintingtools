@@ -6,12 +6,15 @@ import { Check, LayoutTemplate, Search } from 'lucide-react';
 import { CanvasManager } from '../canvas/CanvasManager';
 import { DesignerTemplate } from '@/types/designer';
 import { formatImageUrl } from '@/utils/imageUrl';
+import { paperSizes } from '../utils/printResize';
+import type { TemplateFramePicker } from '../utils/templateFrame';
 
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL ??
   'http://127.0.0.1:8000/api/v1';
 
 interface TemplatesPanelProps {
+  framePicker?: TemplateFramePicker;
   canvasManager: CanvasManager | null;
 
   /** Laravel UUID for the selected product, such as Business Cards. */
@@ -98,6 +101,7 @@ function normalizeTemplate(row: ApiTemplate): PanelTemplate {
 }
 
 export const TemplatesPanel: React.FC<TemplatesPanelProps> = ({
+  framePicker,
   canvasManager,
   productId,
   onApplyTemplate,
@@ -234,8 +238,49 @@ export const TemplatesPanel: React.FC<TemplatesPanelProps> = ({
     }
   };
 
+  const frame = framePicker?.selected;
+  const landscape = frame && frame.widthMm > frame.heightMm;
+  const frameStyle = frame ? { aspectRatio: `${frame.widthMm} / ${frame.heightMm}` } : undefined;
   return (
     <div className="space-y-4 px-3 pb-4 pt-3">
+      {framePicker && (
+        <fieldset disabled={openingId !== null} className="space-y-2 disabled:opacity-60">
+          <legend className="text-xs font-semibold text-slate-800">Template size</legend>
+          <div className="grid grid-cols-[1.6fr_1fr_1fr_1fr] gap-1 rounded-lg bg-slate-100 p-1">
+            {[null, ...paperSizes].map(size => {
+              const active = size ? frame?.name === size.name : !frame;
+              return (
+                <button type="button" key={size?.id ?? 'original'} aria-pressed={active}
+                  className={`rounded-md py-1.5 text-xs font-semibold ${active ? 'bg-white text-violet-700 shadow-sm' : 'text-slate-600 hover:bg-white/70'}`}
+                  onClick={() => framePicker.onChange(size ? {
+                    ...framePicker.current,
+                    name: size.name, dpi: Math.max(300, framePicker.current.dpi || 300),
+                    widthMm: landscape ? size.height_mm : size.width_mm,
+                    heightMm: landscape ? size.width_mm : size.height_mm,
+                  } : null)}>
+                  {size?.name ?? 'Original'}
+                </button>
+              );
+            })}
+          </div>
+          {frame ? (
+            <div className="flex items-center justify-between gap-1 text-[11px]">
+              <span className="text-slate-600">{frame.widthMm} × {frame.heightMm} mm</span>
+              <button type="button" className="font-semibold text-violet-700 hover:underline"
+                aria-label="Swap frame orientation"
+                onClick={() => framePicker.onChange({ ...frame, widthMm: frame.heightMm, heightMm: frame.widthMm })}>
+                {landscape ? 'Landscape' : 'Portrait'} ⇄
+              </button>
+            </div>
+          ) : (
+            <button type="button" className="text-[11px] font-medium text-violet-700 hover:underline"
+              onClick={() => framePicker.onChange(framePicker.current)}>
+              Fit current canvas · {framePicker.current.widthMm} × {framePicker.current.heightMm} mm
+            </button>
+          )}
+          {frame && <p className="text-[11px] text-slate-500">Click a template to fit all pages to this size.</p>}
+        </fieldset>
+      )}
       <div className="relative">
         <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-600" />
         <input
@@ -262,7 +307,7 @@ export const TemplatesPanel: React.FC<TemplatesPanelProps> = ({
         {loading ? (
           <div aria-hidden="true" className="grid grid-cols-2 gap-2">
             {Array.from({ length: 6 }, (_, index) => (
-              <div key={index} className="aspect-video animate-pulse rounded-lg bg-slate-100" />
+              <div key={index} style={frameStyle} className="aspect-video animate-pulse rounded-lg bg-slate-100" />
             ))}
           </div>
         ) : filteredTemplates.length > 0 ? (
@@ -273,6 +318,7 @@ export const TemplatesPanel: React.FC<TemplatesPanelProps> = ({
               return (
                 <button
                   key={template.id}
+                  style={frameStyle}
                   type="button"
                   disabled={openingId !== null}
                   aria-busy={openingId === template.id}
@@ -293,7 +339,7 @@ export const TemplatesPanel: React.FC<TemplatesPanelProps> = ({
                       unoptimized
                       loading={index < 6 ? 'eager' : 'lazy'}
                       sizes="160px"
-                      className="object-contain transition-transform group-hover:scale-[1.02]"
+                      className="object-contain"
                     />
                   ) : (
                     <span className="flex h-full flex-col justify-center gap-1 px-2 text-white" style={{ background: template.thumbnailBg }}>

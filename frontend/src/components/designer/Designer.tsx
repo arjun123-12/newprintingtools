@@ -13,6 +13,7 @@ import {
   ProductAutoResizeConfig,
 } from '@/types/designer';
 import { calculateCanvasDimensions, calculateFitZoom } from './utils/dimensions';
+import { currentFrame, fitTemplatePages } from './utils/templateFrame';
 import {
   buildResizedDocumentSettings,
   ResizeMode,
@@ -343,6 +344,12 @@ export default function Designer({
   const [isPreviewOpen, setIsPreviewOpen] = useState<boolean>(false);
   const [isCustomSizeOpen, setIsCustomSizeOpen] = useState<boolean>(false);
   const [isResizeModalOpen, setIsResizeModalOpen] = useState<boolean>(false);
+  // Undefined follows the last explicit canvas resize. Null requests the template's original size.
+  const [frameOverride, setFrameOverride] = useState<ResizeTargetSpec | null | undefined>();
+  const canvasFrame = currentFrame(dimensions, documentSettings.selectedSizeName);
+  const templateFrame = frameOverride === undefined
+    ? (documentSettings.selectedSizeName ? canvasFrame : null)
+    : frameOverride;
   const [resizeWarnings, setResizeWarnings] = useState<ResizeWarning[]>([]);
   const [productName, setProductName] = useState<string>('');
   const [productAutoResize, setProductAutoResize] = useState<ProductAutoResizeConfig | null>(null);
@@ -962,6 +969,7 @@ export default function Designer({
       dimensionsRef.current = nextDims;
       pagesRef.current = updatedPagesSnapshot;
       setDocumentSettings(nextDoc);
+      setFrameOverride(undefined);
       setDimensions(nextDims);
       setPages(updatedPagesSnapshot);
 
@@ -2363,17 +2371,10 @@ export default function Designer({
   }, [handleSaveAdminTemplate, mode, uploadBase64ImagesInCanvas, replaceEmbeddedImageSourcesInJson]);
 
   // Template apply handler (tracks design_template_id, applies dynamic artwork configuration, updates pages, and triggers autosave)
-  const loadSelectedTemplate = useCallback(async (template: DesignerTemplate | any) => {
-    designTemplateIdRef.current = String(template.id);
+  const loadSelectedTemplate = useCallback(async (template: DesignerTemplate | any, frame: ResizeTargetSpec | null) => {
+    const manager = canvasManagerRef.current;
+    if (!manager) throw new Error('Canvas is not ready.');
     const templateTitle = template.title || template.name;
-    if (templateTitle) {
-      setDesignName((prev) => {
-        if (!prev || prev === 'Untitled Design') {
-          return templateTitle;
-        }
-        return prev;
-      });
-    }
 
     const product = template.product || {};
     const savedDocument = template.document_settings || {};
@@ -2397,7 +2398,7 @@ export default function Designer({
         template.height_mm ?? savedDocument.height ?? savedArtwork.height ?? product.height_mm ?? template.heightMm,
         documentSettingsRef.current.height
       ),
-      unit: savedDocument.unit ?? savedArtwork.unit ?? 'mm',
+      unit: template.width_mm && template.height_mm ? 'mm' : savedDocument.unit ?? savedArtwork.unit ?? 'mm',
       dpi: numberOr(savedDocument.dpi ?? savedArtwork.dpi, 300),
       bleed: numberOr(
         template.bleed_mm ?? savedDocument.bleed ?? savedArtwork.bleed ?? product.bleed_mm,
@@ -2429,30 +2430,43 @@ export default function Designer({
           : (savedArtwork.guides?.cutLineColor || '#000000'),
       },
     };
-    const appliedArtworkModule = product?.artwork_module?.enabled ? product.artwork_module : null;
-    setProductArtworkModule(appliedArtworkModule);
-    if (product?.name) setProductName(product.name);
-    if (product?.artwork_module) setProductAutoResize(normalizeAutoResizeConfig(product));
-
     // Extract pages from the selected template (1 page -> 1, 2 pages -> 2, 3 pages -> 3, etc.)
     const extracted = extractTemplatePages(
       template,
       templateArtworkConfig.backgroundColor
     );
 
-    setPages(extracted.pages);
-    setSideNames(extracted.sideNames);
-    setActivePageIndex(0);
-    setActiveSide('front');
-    setPrintSides(extracted.printSides);
-
-
-    const resolvedPrintLayout =
+    let resolvedPrintLayout =
       product?.print_layout ||
       template.print_layout ||
       template.artwork_config?.print_layout ||
       template.artwork_config?.printLayout ||
       null;
+
+    if (frame) {
+      const fitted = await fitTemplatePages(extracted.pages,
+        { ...templateArtworkConfig, printLayout: resolvedPrintLayout }, frame,
+        json => manager.prepareBackendTemplateJson(json), CUSTOM_CANVAS_PROPERTIES);
+      extracted.pages = fitted.pages;
+      resolvedPrintLayout = fitted.documentSettings.printLayout ?? null;
+      Object.assign(templateArtworkConfig, fitted.documentSettings, { print_layout: resolvedPrintLayout });
+    }
+    if (canvasManagerRef.current !== manager) return;
+    designTemplateIdRef.current = String(template.id);
+    if (templateTitle) {
+      setDesignName(prev => !prev || prev === 'Untitled Design' ? templateTitle : prev);
+    }
+    setProductArtworkModule(product?.artwork_module?.enabled ? product.artwork_module : null);
+    if (product?.name) setProductName(product.name);
+    if (product?.artwork_module) setProductAutoResize(normalizeAutoResizeConfig(product));
+    pagesRef.current = extracted.pages;
+    activePageIndexRef.current = 0;
+    setPages(extracted.pages);
+    setSideNames(extracted.sideNames);
+    setActivePageIndex(0);
+    setActiveSide('front');
+    setPrintSides(extracted.printSides);
+    setResizeWarnings([]);
 
     if (canvasManagerRef.current) {
       if (resolvedPrintLayout) {
@@ -2461,6 +2475,7 @@ export default function Designer({
         canvasManagerRef.current.setPrintLayout(resolvedPrintLayout);
       }
       const newDocSettings = canvasManagerRef.current.initializeArtwork(templateArtworkConfig);
+      newDocSettings.selectedSizeName = frame?.name;
       canvasManagerRef.current.updateGuidesSettings({
         artworkShape: templateArtworkConfig.guides?.artworkShape || 'rectangle',
         cutLineColor: templateArtworkConfig.guides?.cutLineColor || '#000000',
@@ -2517,12 +2532,12 @@ export default function Designer({
     }
     applyingTemplateRef.current = true;
     try {
-      await loadSelectedTemplate(template);
+      await loadSelectedTemplate(template, templateFrame);
     } finally {
       applyingTemplateRef.current = false;
     }
     scheduleAutosave();
-  }, [loadSelectedTemplate, scheduleAutosave]);
+  }, [loadSelectedTemplate, scheduleAutosave, templateFrame]);
 
   // Export handlers
   const handleExportPdf = useCallback(async () => {
@@ -2951,7 +2966,7 @@ export default function Designer({
         onSaveVersion={handleSaveVersion}
         onOpenPreview={() => setIsPreviewOpen(true)}
         onOpenCustomSize={() => setIsCustomSizeOpen(true)}
-        autoResizeEnabled={Boolean(productAutoResize?.enabled)}
+        autoResizeEnabled
         onOpenAutoResize={() => setIsResizeModalOpen(true)}
         onExportPdf={handleExportPdf}
         onExportPng={handleExportPng}
@@ -3023,6 +3038,7 @@ export default function Designer({
           selected={selected}
           productId={productId ?? ''}
           onApplyTemplate={handleApplyTemplate}
+          framePicker={{ current: canvasFrame, selected: templateFrame, onChange: setFrameOverride }}
         />
 
         {/* Center Canvas Area with Live Zone Alert Banners */}
@@ -3196,16 +3212,23 @@ export default function Designer({
         isOpen={isCustomSizeOpen}
         onClose={() => setIsCustomSizeOpen(false)}
         currentSettings={documentSettings}
-        onApply={handleUpdateDocumentSettings}
+        onApply={settings => {
+          setFrameOverride(undefined);
+          handleUpdateDocumentSettings({ ...settings, selectedSizeName: 'Custom' });
+        }}
       />
 
       {/* Product-Specific Canva-Style Auto Resize Modal */}
-      {productAutoResize?.enabled && (
+      {isResizeModalOpen && (
         <ResizeDesignModal
           isOpen={isResizeModalOpen}
           onClose={() => setIsResizeModalOpen(false)}
           productName={productName}
           autoResizeConfig={productAutoResize}
+          onCustomSize={!productAutoResize?.enabled ? () => {
+            setIsResizeModalOpen(false);
+            setIsCustomSizeOpen(true);
+          } : undefined}
           currentSettings={documentSettings}
           currentDimensions={dimensions}
           canvasManager={canvasManager}

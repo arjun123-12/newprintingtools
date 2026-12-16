@@ -26,11 +26,15 @@ import {
   transformCanvasJsonWithResize,
 } from '../utils/resizeEngine';
 
+import { enhancePrintImages, printPng, printSizes, rasterChecks } from '../utils/printResize';
+import { mmToPx } from '../utils/dimensions';
+
 interface ResizeDesignModalProps {
   isOpen: boolean;
   onClose: () => void;
   productName?: string;
-  autoResizeConfig: ProductAutoResizeConfig;
+  autoResizeConfig: ProductAutoResizeConfig | null;
+  onCustomSize?: () => void;
   currentSettings: DocumentSettings;
   currentDimensions: CanvasDimensions;
   canvasManager: CanvasManager | null;
@@ -53,21 +57,28 @@ export const ResizeDesignModal: React.FC<ResizeDesignModalProps> = ({
   onClose,
   productName,
   autoResizeConfig,
+  onCustomSize,
   currentSettings,
   currentDimensions,
   canvasManager,
   onApplyResize,
 }) => {
-  const sizes = autoResizeConfig.sizes || [];
-  const allowCustom = Boolean(autoResizeConfig.allow_custom_size);
+  const sizes = useMemo(() => printSizes(autoResizeConfig?.sizes), [autoResizeConfig]);
+  const dpi = Math.max(300, currentDimensions.dpi || 300);
+  const [lowRes, setLowRes] = useState(0);
+  const [enhance, setEnhance] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const job = React.useRef<AbortController | null>(null);
+  useEffect(() => () => job.current?.abort(), []);
+  const allowCustom = Boolean(autoResizeConfig?.allow_custom_size);
 
   const [selectedPresetId, setSelectedPresetId] = useState<string>('custom');
   const [targetName, setTargetName] = useState<string>('');
-  const [targetWidth, setTargetWidth] = useState<number>(currentSettings.width || 210);
-  const [targetHeight, setTargetHeight] = useState<number>(currentSettings.height || 297);
+  const [targetWidth, setTargetWidth] = useState<number>(currentDimensions.widthMm || 210);
+  const [targetHeight, setTargetHeight] = useState<number>(currentDimensions.heightMm || 297);
   const [targetBleed, setTargetBleed] = useState<number | undefined>(undefined);
   const [targetSafeArea, setTargetSafeArea] = useState<number | undefined>(undefined);
-  const [resizeMode, setResizeMode] = useState<ResizeMode>('smart');
+  const [resizeMode, setResizeMode] = useState<ResizeMode>('normal');
 
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewAnalysis, setPreviewAnalysis] = useState<ResizeAnalysis | null>(null);
@@ -82,68 +93,45 @@ export const ResizeDesignModal: React.FC<ResizeDesignModalProps> = ({
     setPreviewUrl(null);
     setPreviewAnalysis(null);
 
-    const curW = Number(currentSettings.width) || 210;
-    const curH = Number(currentSettings.height) || 297;
+    const curW = Number(currentDimensions.widthMm) || 210;
+    const curH = Number(currentDimensions.heightMm) || 297;
 
-    const matchingPreset = sizes.find(
-      (s) =>
-        sameDims(s.width_mm, s.height_mm, curW, curH) ||
-        sameDims(s.height_mm, s.width_mm, curW, curH)
-    );
+    const preset = sizes.find(s => sameDims(Math.min(s.width_mm, s.height_mm), Math.max(s.width_mm, s.height_mm),
+      Math.min(curW, curH), Math.max(curW, curH))) ?? sizes.find(s => s.name.startsWith('A4')) ?? sizes[0];
+    setSelectedPresetId(preset.id);
+    setTargetName(preset.name);
+    setTargetWidth(curW > curH ? Math.max(preset.width_mm, preset.height_mm) : Math.min(preset.width_mm, preset.height_mm));
+    setTargetHeight(curW > curH ? Math.min(preset.width_mm, preset.height_mm) : Math.max(preset.width_mm, preset.height_mm));
+    setTargetBleed(preset.bleed_mm ?? undefined);
+    setTargetSafeArea(preset.safe_area_mm ?? undefined);
+  }, [isOpen, sizes, currentDimensions.widthMm, currentDimensions.heightMm]);
 
-    if (matchingPreset) {
-      setSelectedPresetId(matchingPreset.id);
-      setTargetName(matchingPreset.name);
-      // Keep current orientation if already matched, otherwise select first non-matching or matching
-      const differentPreset = sizes.find((s) => s.id !== matchingPreset.id);
-      if (differentPreset && sizes.length > 1) {
-        setSelectedPresetId(differentPreset.id);
-        setTargetName(differentPreset.name);
-        setTargetWidth(Number(differentPreset.width_mm));
-        setTargetHeight(Number(differentPreset.height_mm));
-        setTargetBleed(differentPreset.bleed_mm ?? undefined);
-        setTargetSafeArea(differentPreset.safe_area_mm ?? undefined);
-      } else {
-        setTargetWidth(curW);
-        setTargetHeight(curH);
-        setTargetBleed(matchingPreset.bleed_mm ?? undefined);
-        setTargetSafeArea(matchingPreset.safe_area_mm ?? undefined);
-      }
-    } else if (sizes.length > 0) {
-      const first = sizes[0];
-      setSelectedPresetId(first.id);
-      setTargetName(first.name);
-      setTargetWidth(Number(first.width_mm));
-      setTargetHeight(Number(first.height_mm));
-      setTargetBleed(first.bleed_mm ?? undefined);
-      setTargetSafeArea(first.safe_area_mm ?? undefined);
-    } else {
-      setSelectedPresetId('custom');
-      setTargetName('Custom');
-      setTargetWidth(curW);
-      setTargetHeight(curH);
-      setTargetBleed(undefined);
-      setTargetSafeArea(undefined);
-    }
-  }, [isOpen, sizes, currentSettings.width, currentSettings.height]);
-
-  const isTargetValid = Number.isFinite(targetWidth) && targetWidth > 0 && Number.isFinite(targetHeight) && targetHeight > 0;
+  const validSize = Number.isFinite(targetWidth) && targetWidth > 0 && Number.isFinite(targetHeight) && targetHeight > 0;
   const currentBleed = Number(currentSettings.bleed ?? 3);
   const currentSafe = Number(currentSettings.safeArea ?? 3);
 
   const effectiveSpec: ResizeTargetSpec = useMemo(
     () => ({
+      dpi,
       name: targetName || undefined,
-      widthMm: Math.max(1, Number(targetWidth) || currentSettings.width),
-      heightMm: Math.max(1, Number(targetHeight) || currentSettings.height),
+      widthMm: Math.max(1, Number(targetWidth) || currentDimensions.widthMm),
+      heightMm: Math.max(1, Number(targetHeight) || currentDimensions.heightMm),
       bleedMm: targetBleed !== undefined ? targetBleed : currentBleed,
       safeAreaMm: targetSafeArea !== undefined ? targetSafeArea : currentSafe,
+      marginMm: currentSettings.margin,
     }),
-    [targetName, targetWidth, targetHeight, targetBleed, targetSafeArea, currentSettings.width, currentSettings.height, currentBleed, currentSafe]
+    [dpi, targetName, targetWidth, targetHeight, targetBleed, targetSafeArea, currentDimensions.widthMm, currentDimensions.heightMm, currentBleed, currentSafe, currentSettings.margin]
   );
 
-  const isUnchangedSize =
-    sameDims(effectiveSpec.widthMm, effectiveSpec.heightMm, currentSettings.width, currentSettings.height) &&
+  const pixelWidth = mmToPx(effectiveSpec.widthMm, dpi);
+  const pixelHeight = mmToPx(effectiveSpec.heightMm, dpi);
+  const bleedPixels = 2 * mmToPx(effectiveSpec.bleedMm ?? 0, dpi);
+  const tooLarge = (pixelWidth + bleedPixels) * (pixelHeight + bleedPixels) > 100_000_000 ||
+    Math.max(pixelWidth, pixelHeight) + bleedPixels > 32767;
+  const isTargetValid = validSize && !tooLarge;
+
+  const isUnchangedSize = dpi === currentDimensions.dpi &&
+    sameDims(effectiveSpec.widthMm, effectiveSpec.heightMm, currentDimensions.widthMm, currentDimensions.heightMm) &&
     Math.abs((effectiveSpec.bleedMm ?? currentBleed) - currentBleed) < 0.05 &&
     Math.abs((effectiveSpec.safeAreaMm ?? currentSafe) - currentSafe) < 0.05;
 
@@ -153,6 +141,9 @@ export const ResizeDesignModal: React.FC<ResizeDesignModalProps> = ({
 
     let cancelled = false;
     setIsGeneratingPreview(true);
+    setEnhance(false);
+    setPreviewAnalysis(null);
+    setLowRes(0);
 
     const timer = window.setTimeout(async () => {
       try {
@@ -166,7 +157,9 @@ export const ResizeDesignModal: React.FC<ResizeDesignModalProps> = ({
           nextDims,
           resizeMode,
           CUSTOM_CANVAS_PROPERTIES,
-          { renderPreview: true, previewMaxSidePx: 440 }
+          { renderPreview: true, previewMaxSidePx: 440, onResized: async canvas => {
+            if (!cancelled) setLowRes(rasterChecks(canvas).length);
+          } }
         );
 
         if (!cancelled) {
@@ -176,6 +169,7 @@ export const ResizeDesignModal: React.FC<ResizeDesignModalProps> = ({
       } catch (err) {
         if (!cancelled) {
           console.warn('Could not render resize preview:', err);
+          setErrorMsg('Could not load the preview. Check the artwork images and try again.');
           setPreviewUrl(null);
         }
       } finally {
@@ -196,8 +190,9 @@ export const ResizeDesignModal: React.FC<ResizeDesignModalProps> = ({
   const handleSelectPreset = (preset: AutoResizeSizeOption) => {
     setSelectedPresetId(preset.id);
     setTargetName(preset.name);
-    setTargetWidth(Number(preset.width_mm));
-    setTargetHeight(Number(preset.height_mm));
+    const landscape = targetWidth > targetHeight;
+    setTargetWidth(landscape ? Math.max(preset.width_mm, preset.height_mm) : Math.min(preset.width_mm, preset.height_mm));
+    setTargetHeight(landscape ? Math.min(preset.width_mm, preset.height_mm) : Math.max(preset.width_mm, preset.height_mm));
     setTargetBleed(preset.bleed_mm ?? undefined);
     setTargetSafeArea(preset.safe_area_mm ?? undefined);
     setErrorMsg(null);
@@ -238,10 +233,39 @@ export const ResizeDesignModal: React.FC<ResizeDesignModalProps> = ({
     }
   };
 
-  const origOrientation = getOrientation(currentSettings.width, currentSettings.height);
+  const downloadCopy = async () => {
+    if (!canvasManager || downloading || isApplying) return;
+    const controller = new AbortController();
+    job.current = controller;
+    setDownloading(true);
+    setErrorMsg(null);
+    try {
+      const { dimensions } = buildResizedDocumentSettings(currentSettings, effectiveSpec);
+      const json = await canvasManager.prepareBackendTemplateJson(canvasManager.getSerializableJson());
+      await document.fonts.ready;
+      await transformCanvasJsonWithResize(json, currentDimensions, dimensions, resizeMode, CUSTOM_CANVAS_PROPERTIES, {
+        onResized: async canvas => {
+          if (enhance && lowRes) await enhancePrintImages(canvas, dpi, controller.signal);
+          const blob = await printPng(canvas, dimensions);
+          controller.signal.throwIfAborted();
+          const anchor = document.createElement('a');
+          anchor.href = URL.createObjectURL(blob);
+          anchor.download = [targetName || 'Artwork', dimensions.widthPx + 'x' + dimensions.heightPx, dpi + 'dpi'].join('-') + '.png';
+          anchor.click();
+          setTimeout(() => URL.revokeObjectURL(anchor.href), 30000);
+        },
+      });
+    } catch (error) {
+      if (!controller.signal.aborted) setErrorMsg(error instanceof Error ? error.message : 'Print export failed.');
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const origOrientation = getOrientation(currentDimensions.widthMm, currentDimensions.heightMm);
   const newOrientation = getOrientation(effectiveSpec.widthMm, effectiveSpec.heightMm);
-  const scaleRatioX = effectiveSpec.widthMm / Math.max(1, currentSettings.width);
-  const scaleRatioY = effectiveSpec.heightMm / Math.max(1, currentSettings.height);
+  const scaleRatioX = effectiveSpec.widthMm / Math.max(1, currentDimensions.widthMm);
+  const scaleRatioY = effectiveSpec.heightMm / Math.max(1, currentDimensions.heightMm);
 
   return (
     <div
@@ -258,11 +282,11 @@ export const ResizeDesignModal: React.FC<ResizeDesignModalProps> = ({
               <Scaling className="h-4 w-4" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900">Resize Design</h2>
+              <h2 className="text-base font-bold text-slate-900">Resize &amp; Upscale</h2>
               <p className="text-xs text-slate-600">
                 Product: <span className="font-semibold text-slate-800">{productName || currentSettings.name || 'Print Product'}</span>
                 <span className="mx-1.5 text-slate-300">•</span>
-                Current: {currentSettings.width} × {currentSettings.height} mm ({origOrientation})
+                Current: {currentDimensions.widthMm} × {currentDimensions.heightMm} mm ({origOrientation})
               </p>
             </div>
           </div>
@@ -279,25 +303,25 @@ export const ResizeDesignModal: React.FC<ResizeDesignModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="grid flex-1 gap-6 overflow-y-auto p-6 lg:grid-cols-[1.15fr_0.85fr]">
+        <div className="grid flex-1 gap-6 overflow-y-auto p-6 lg:grid-cols-[1.15fr_0.85fr]" inert={downloading || isApplying}>
           {/* Left Column: Sizes, Orientation & Mode Selection */}
           <div className="space-y-5">
-            {/* Available Sizes */}
+            {/* Paper &amp; product sizes */}
             {sizes.length > 0 && (
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
                     Available Sizes
                   </span>
-                  <span className="text-[11px] text-slate-400">Select target print format</span>
+                  <span className="text-[11px] text-slate-400">Print sizes in mm</span>
                 </div>
 
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {sizes.map((size) => {
                     const isSelected = selectedPresetId === size.id;
                     const isCurrentSize =
-                      sameDims(size.width_mm, size.height_mm, currentSettings.width, currentSettings.height) ||
-                      sameDims(size.height_mm, size.width_mm, currentSettings.width, currentSettings.height);
+                      sameDims(size.width_mm, size.height_mm, currentDimensions.widthMm, currentDimensions.heightMm) ||
+                      sameDims(size.height_mm, size.width_mm, currentDimensions.widthMm, currentDimensions.heightMm);
 
                     return (
                       <button
@@ -336,6 +360,11 @@ export const ResizeDesignModal: React.FC<ResizeDesignModalProps> = ({
                     );
                   })}
 
+                  {onCustomSize && (
+                    <button type="button" onClick={onCustomSize} className="rounded-xl border border-dashed border-slate-300 p-3 text-left text-xs font-semibold text-violet-700 hover:bg-violet-50">
+                      Custom size &amp; units
+                    </button>
+                  )}
                   {allowCustom && (
                     <button
                       type="button"
@@ -456,7 +485,7 @@ export const ResizeDesignModal: React.FC<ResizeDesignModalProps> = ({
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-900">Normal Resize</span>
+                    <span className="text-xs font-bold text-slate-900">Fit design</span>
                     <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
                       Proportional
                     </span>
@@ -491,9 +520,9 @@ export const ResizeDesignModal: React.FC<ResizeDesignModalProps> = ({
               </div>
             </div>
 
-            {errorMsg && (
+            {(errorMsg || tooLarge) && (
               <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
-                {errorMsg}
+                {tooLarge ? 'This size exceeds the designer’s canvas limit at the current DPI. Choose a smaller size.' : errorMsg}
               </div>
             )}
           </div>
@@ -506,7 +535,7 @@ export const ResizeDesignModal: React.FC<ResizeDesignModalProps> = ({
                   Original
                 </span>
                 <span className="mt-0.5 block font-bold text-slate-900">
-                  {currentSettings.width} × {currentSettings.height} mm
+                  {currentDimensions.widthMm} × {currentDimensions.heightMm} mm
                 </span>
                 <span className="text-[11px] text-slate-500">{origOrientation}</span>
               </div>
@@ -563,11 +592,31 @@ export const ResizeDesignModal: React.FC<ResizeDesignModalProps> = ({
                 <span className="flex items-center gap-1">
                   <span className="h-2 w-2 rounded-full bg-emerald-500" /> Safe: {effectiveSpec.safeAreaMm ?? 3}mm
                 </span>
-                <span>{currentSettings.dpi || 300} DPI</span>
+                <span>{dpi} DPI</span>
               </div>
             </div>
 
             {/* Smart / Normal Resize Warnings (non-destructive) */}
+            <div className="space-y-2 rounded-xl border border-violet-200 bg-white p-3 text-xs text-slate-700">
+              <div className="flex items-center justify-between gap-2">
+                <strong>Print PNG · Current page</strong>
+                <span className="font-semibold text-violet-700">{pixelWidth} × {pixelHeight} px</span>
+              </div>
+              <p>Full resolution at {dpi} DPI, trimmed without bleed. Your original stays editable.</p>
+              {lowRes > 0 && (
+                <label className="flex items-start gap-2 rounded-lg bg-violet-50 p-2.5">
+                  <input type="checkbox" className="mt-0.5 accent-violet-600" checked={enhance} onChange={event => setEnhance(event.target.checked)} />
+                  <span><strong>AI upscale · {lowRes} low-resolution {lowRes === 1 ? 'image' : 'images'}</strong>
+                    <span className="mt-1 block text-[11px]">Send these images to the server for 2× or 4× enhancement on this download. Fine details may change.</span>
+                  </span>
+                </label>
+              )}
+              <button type="button" disabled={downloading || isApplying || isGeneratingPreview || !isTargetValid || !canvasManager}
+                onClick={() => void downloadCopy()}
+                className="w-full rounded-lg bg-violet-100 py-2.5 font-bold text-violet-800 hover:bg-violet-200 disabled:opacity-50">
+                {downloading ? 'Preparing print PNG…' : enhance && lowRes ? 'Upscale & download PNG' : 'Download resized PNG'}
+              </button>
+            </div>
             {previewAnalysis && previewAnalysis.warnings.length > 0 && (
               <div className="space-y-1.5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
                 <div className="flex items-center gap-1.5 font-bold">
@@ -587,7 +636,7 @@ export const ResizeDesignModal: React.FC<ResizeDesignModalProps> = ({
         {/* Footer */}
         <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50 px-6 py-4">
           <p className="hidden text-xs text-slate-500 sm:block">
-            Original artwork &amp; front/back pages can be restored anytime via <strong>Undo (Ctrl+Z)</strong>.
+            Resize changes every page. Undo with <strong>Ctrl+Z</strong>.
           </p>
           <div className="ml-auto flex items-center gap-2.5">
             <button
@@ -600,7 +649,7 @@ export const ResizeDesignModal: React.FC<ResizeDesignModalProps> = ({
             </button>
             <button
               type="button"
-              disabled={isApplying || !isTargetValid || isUnchangedSize}
+              disabled={downloading || isApplying || !isTargetValid || isUnchangedSize}
               onClick={() => void handleApplyClick()}
               className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-50"
             >
@@ -612,7 +661,7 @@ export const ResizeDesignModal: React.FC<ResizeDesignModalProps> = ({
               ) : (
                 <>
                   <Scaling className="h-3.5 w-3.5" />
-                  <span>Apply Resize</span>
+                  <span>Resize all pages</span>
                 </>
               )}
             </button>

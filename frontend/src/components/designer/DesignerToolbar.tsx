@@ -174,16 +174,16 @@ export const DesignerToolbar: React.FC<DesignerToolbarProps> = ({
 
 
 
-          {/* Canva-Style Product Resize Button (only when Auto Resize is enabled for the product) */}
+          {/* Print presets and product-specific sizes */}
           {autoResizeEnabled && onOpenAutoResize ? (
             <button
               type="button"
               onClick={onOpenAutoResize}
               className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-violet-200 bg-violet-50 hover:bg-violet-100 text-violet-800 font-semibold transition shadow-2xs"
-              title="Resize design between supported product sizes"
+              title="Resize all pages or upscale a print PNG"
             >
               <Scaling className="w-3.5 h-3.5 text-violet-600" />
-              <span>Resize</span>
+              <span>Resize<span className="hidden md:inline"> &amp; Upscale</span></span>
               <span className="hidden lg:inline text-[11px] font-medium text-violet-600">
                 · {documentSettings.selectedSizeName ? `${documentSettings.selectedSizeName} (${documentSettings.width}×${documentSettings.height} ${documentSettings.unit})` : `${documentSettings.width} × ${documentSettings.height} ${documentSettings.unit}`}
               </span>

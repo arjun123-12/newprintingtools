@@ -43,7 +43,10 @@ const PositionPanel = dynamic(() => import('./panels/PositionPanel').then((m) =>
 const ColorPanel = dynamic(() => import('./panels/ColorPanel'), { ssr: false });
 const TextEffectsPanel = dynamic(() => import('./panels/TextEffectsPanel').then((m) => m.TextEffectsPanel), { ssr: false });
 
+import type { TemplateFramePicker } from './utils/templateFrame';
+
 interface DesignerSidebarProps {
+  framePicker?: TemplateFramePicker;
   activeTab: ActiveSidebarTab;
   onSelectTab: (tab: ActiveSidebarTab) => void;
   canvasManager: CanvasManager | null;
@@ -84,6 +87,7 @@ export const DesignerSidebar: React.FC<DesignerSidebarProps> = ({
   canvasManager,
   selected,
   productId,
+  framePicker,
   onApplyTemplate,
 }) => {
   const [framesDetached, setFramesDetached] = useState(false);
@@ -366,6 +370,7 @@ export const DesignerSidebar: React.FC<DesignerSidebarProps> = ({
             <div className="flex-1 overflow-y-auto custom-scrollbar bg-white">
               {activeTab === 'templates' && (
                 <TemplatesPanel
+                  framePicker={framePicker}
                   canvasManager={canvasManager}
                   productId={productId}
                   onApplyTemplate={onApplyTemplate}

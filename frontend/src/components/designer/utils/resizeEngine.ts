@@ -19,6 +19,7 @@ import { calculateCanvasDimensions, mmToPx } from './dimensions';
 export type ResizeMode = 'normal' | 'smart';
 
 export interface ResizeTargetSpec {
+  dpi?: number;
   name?: string;
   widthMm: number;
   heightMm: number;
@@ -227,7 +228,7 @@ export function buildResizedDocumentSettings(
     width: Number(safeWidthMm.toFixed(2)),
     height: Number(safeHeightMm.toFixed(2)),
     unit: 'mm',
-    dpi: Number(currentDoc.dpi) || 300,
+    dpi: target.dpi ?? (Number(currentDoc.dpi) || 300),
     bleed: bleedMm,
     safeArea: safeAreaMm,
     margin: marginMm,
@@ -279,7 +280,8 @@ function scaleAbsoluteClipPath(
 function resizeCanvasBackground(
   canvas: Canvas | StaticCanvas,
   oldDims: CanvasDimensions,
-  newDims: CanvasDimensions
+  newDims: CanvasDimensions,
+  mode: ResizeMode
 ): void {
   const newBleedPx = Math.max(0, Number(newDims.bleedPx) || 0);
   const newTotalW = Math.max(1, newDims.widthPx + newBleedPx * 2);
@@ -312,12 +314,14 @@ function resizeCanvasBackground(
     }
   }
 
-  // Cover-scale background image cleanly across the full bleed canvas
+  // Fit the full artwork inside trim in proportional mode. Smart mode fills bleed.
   const bgImg = canvas.backgroundImage as FabricImage | undefined;
   if (bgImg) {
     const nativeW = Math.max(1, bgImg.width || newTotalW);
     const nativeH = Math.max(1, bgImg.height || newTotalH);
-    const coverScale = Math.max(newTotalW / nativeW, newTotalH / nativeH);
+    const coverScale = mode === 'normal'
+      ? Math.min(newDims.widthPx / nativeW, newDims.heightPx / nativeH)
+      : Math.max(newTotalW / nativeW, newTotalH / nativeH);
     bgImg.set({
       originX: 'center',
       originY: 'center',
@@ -535,7 +539,7 @@ export function resizeFabricCanvasObjects(
   const uniformScale = Math.min(scaleX, scaleY);
 
   // Step 1: Resize canvas background color/gradient/image
-  resizeCanvasBackground(canvas, oldDims, newDims);
+  resizeCanvasBackground(canvas, oldDims, newDims, mode);
 
   // Collect ordinary design objects (exclude print production guides)
   const designObjects = canvas.getObjects().filter((obj) => !isPrintGuideObject(obj));
@@ -558,7 +562,7 @@ export function resizeFabricCanvasObjects(
       const oldBounds = getBBox(obj);
       const center = obj.getCenterPoint();
 
-      if (isFullBleedBackgroundElement(obj, oldBounds, oldDims, index)) {
+      if (obj.type === 'rect' && isFullBleedBackgroundElement(obj, oldBounds, oldDims, index)) {
         scaleFullBleedElement(obj, oldBounds, newTotalW, newTotalH);
       } else {
         const nextCx = originOffsetX + (center.x - oldBleedPx) * uniformScale;
@@ -947,7 +951,11 @@ export async function transformCanvasJsonWithResize(
   newDims: CanvasDimensions,
   mode: ResizeMode,
   customProperties: string[] = [],
-  options?: { renderPreview?: boolean; previewMaxSidePx?: number }
+  options?: {
+    renderPreview?: boolean;
+    previewMaxSidePx?: number;
+    onResized?: (canvas: StaticCanvas) => Promise<void>;
+  }
 ): Promise<{
   canvasJson: Record<string, any>;
   analysis: ResizeAnalysis;
@@ -972,6 +980,7 @@ export async function transformCanvasJsonWithResize(
     await staticCanvas.loadFromJSON(safeInput);
     const analysis = resizeFabricCanvasObjects(staticCanvas, oldDims, newDims, mode);
     staticCanvas.setDimensions({ width: newTotalW, height: newTotalH });
+    await options?.onResized?.(staticCanvas);
     staticCanvas.renderAll();
 
     const resizedJson = staticCanvas.toObject(customProperties);
