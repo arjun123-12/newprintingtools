@@ -15,6 +15,11 @@ export function isMagnificDownload(value: unknown): boolean {
     /^https:\/\/api\.magnific\.com\/v1\/ai\/beta\/images\/download\/[a-f\d-]{36}\/(?:high|low|preview)\.png(?:\?.*)?$/i.test(value);
 }
 
+// Older Magnific downloads kept the binary response MIME despite containing a PNG.
+export function normalizeEmbeddedPng(value: string): string {
+  return value.replace(/^data:(?:application|binary)\/octet-stream;base64,(?=iVBORw0KGgo)/i, 'data:image/png;base64,');
+}
+
 function isDirectCorsCdnUrl(value: string): boolean {
   if (!value.startsWith('http://') && !value.startsWith('https://')) {
     return false;
@@ -164,7 +169,7 @@ export async function urlToSafeDataUrl(
   }
 
   if (trimmed.startsWith('data:')) {
-    return trimmed;
+    return normalizeEmbeddedPng(trimmed);
   }
 
   const candidateUrls: string[] = [];

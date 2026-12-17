@@ -65,7 +65,7 @@ import {
 } from '@/services/designTemplateService';
 import { useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/services/api/client';
-import { formatImageUrl, isMagnificDownload, urlToSafeDataUrl } from '@/utils/imageUrl';
+import { formatImageUrl, isMagnificDownload, normalizeEmbeddedPng, urlToSafeDataUrl } from '@/utils/imageUrl';
 import { AlertTriangle } from 'lucide-react';
 import {
   getAuthToken,
@@ -718,7 +718,7 @@ export default function Designer({
           }
         }
 
-        const existingOriginal = anyObj.originalSrc || anyObj.get?.('originalSrc');
+        const existingOriginal = normalizeEmbeddedPng(anyObj.originalSrc || anyObj.get?.('originalSrc') || '');
         const preserveOriginal =
           existingOriginal && !isEmbeddedImageSource(existingOriginal) && !isMagnificDownload(existingOriginal)
             ? existingOriginal
@@ -766,6 +766,7 @@ export default function Designer({
         : JSON.parse(JSON.stringify(sourceValue));
 
     const walk = async (value: any): Promise<any> => {
+      if (typeof value === 'string') value = normalizeEmbeddedPng(value);
       if (isEmbeddedImageSource(value)) {
         return uploadEmbeddedImageSource(value);
       }
@@ -778,6 +779,15 @@ export default function Designer({
       }
 
       if (value && typeof value === 'object') {
+        // Inactive pages bypass the live Fabric upload. Prefer their actual PNG
+        // over a stale provider reference when the original bytes are identical.
+        if (typeof value.src === 'string' && value.src === value.originalSrc &&
+            isMagnificDownload(value.sourceUrl)) {
+          const png = normalizeEmbeddedPng(value.src);
+          if (png.startsWith('data:image/png;base64,iVBORw0KGgo')) {
+            value.sourceUrl = await uploadEmbeddedImageSource(png);
+          }
+        }
         for (const key of Object.keys(value)) {
           if (['src', 'originalSrc', 'sourceUrl', 'processedUrl', 'url', 'source', 'backgroundImage', 'overlayImage'].includes(key)
               && isMagnificDownload(value[key])) {
