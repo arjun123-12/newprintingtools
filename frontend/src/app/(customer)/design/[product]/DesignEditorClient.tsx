@@ -207,6 +207,7 @@ export default function DesignEditorClient({
 
   return (
     <Designer
+      key={`${initialProductId || 'default'}:${templateId || ''}`}
       loadStudioTemplate={loadStudioTemplate}
       productId={resolvedProductId}
       artworkId={artworkId}

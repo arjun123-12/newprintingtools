@@ -1514,6 +1514,21 @@ export default function Designer({
         const manager = canvasManagerRef.current;
         const canvas = manager?.getCanvas();
 
+        // A previous draft can finish uploading after the customer has
+        // navigated to another template. Never attach it to the new URL.
+        const sequence = loadSequenceRef.current;
+        const path = window.location.pathname;
+        const isCurrentDesign = () => {
+          const params = new URLSearchParams(window.location.search);
+          return manager === canvasManagerRef.current && sequence === loadSequenceRef.current &&
+            path === window.location.pathname && (params.get('templateId') || '') === (templateId || '') &&
+            (params.get('artworkId') || '') === (artworkIdProp || '') &&
+            !manager?.templateRestoring && !manager?.templateRestoreFailed;
+        };
+        if (!isCurrentDesign()) {
+          if (forCart) throw new Error('Wait for the complete design before adding it to the cart.');
+          return;
+        }
         if (!manager || !canvas) {
           return;
         }
@@ -1528,6 +1543,7 @@ export default function Designer({
         // Use getCurrentPagesState to ensure the active canvas is synced into the pages array
         const currentPages = await getCurrentPagesState();
         const updatedPages = await uploadBase64ImagesInPages(currentPages);
+        if (!isCurrentDesign()) throw new Error('Design changed during save.');
         const allPagesJson = updatedPages.map(p => p.canvasJson);
 
         // CanvasManager also reports some UI-only changes (for example zoom or
@@ -1592,6 +1608,7 @@ export default function Designer({
           }
         );
 
+        if (!isCurrentDesign()) throw new Error('Design changed during save.');
         artworkIdRef.current = savedArtwork.id;
         readyArtworkIdRef.current = savedArtwork.id;
         setOpeningArtwork({ id: savedArtwork.id, ready: true });
@@ -1994,7 +2011,6 @@ export default function Designer({
             // Start the back alongside the front. Limit large documents to
             // one secondary canvas at a time, and never save until all pass.
             const remaining = async () => {
-              if (!isAdminMode) return;
               for (const page of extracted.pages.slice(1)) {
                 if (!isMounted || currentSequence !== loadSequenceRef.current) return;
                 await canvasManager.validateTemplatePage(page.canvasJson);
@@ -2002,7 +2018,7 @@ export default function Designer({
             };
             await Promise.all([front.then(() => {
               if (isMounted && currentSequence === loadSequenceRef.current) {
-                setOpeningTemplate({ id: activeTmplId, thumbnail: t.thumbnail_url, ready: true, checking: isAdminMode && extracted.pages.length > 1 });
+                setOpeningTemplate({ id: activeTmplId, thumbnail: t.thumbnail_url, ready: true, checking: extracted.pages.length > 1 });
               }
             }), remaining()]);
             if (!isMounted || currentSequence !== loadSequenceRef.current) return;
@@ -2113,7 +2129,7 @@ export default function Designer({
           if (!front || typeof front !== 'object' || !Array.isArray(front.objects)) {
             throw new Error('Saved artwork Front has invalid canvas data.');
           }
-          const sourceTemplateId = templateId || artwork.design_template_id || artwork.template_id;
+          const sourceTemplateId = artwork.design_template_id || artwork.template_id || templateId;
           if (sourceTemplateId && front.objects.length === 0 && !front.backgroundImage && !front.overlayImage) {
             setBlankSavedFront({ artworkId: artworkIdProp, templateId: sourceTemplateId });
           }
@@ -2142,6 +2158,10 @@ export default function Designer({
             canvas_json: loadedPages[0],
             backgroundColor: artwork.document_settings?.backgroundColor || undefined,
           }, true);
+          for (const page of loadedPages.slice(1)) {
+            if (!isMounted || currentSequence !== loadSequenceRef.current) return;
+            await canvasManager.validateTemplatePage(page);
+          }
 
           canvasManager.refreshCanvasInteractivity();
 
@@ -2627,12 +2647,22 @@ export default function Designer({
   }, []);
 
   const handleApplyTemplate = useCallback(async (template: DesignerTemplate) => {
+    if (mode !== 'admin-template' && !artworkIdProp && templateId && openingTemplate?.failed) {
+      const url = new URL(window.location.href);
+      url.searchParams.set('templateId', String(template.id));
+      url.searchParams.delete('artworkId');
+      window.location.assign(url);
+      return;
+    }
     if (switchingPageRef.current || applyingTemplateRef.current) {
       throw new Error('Wait for the current page to finish loading.');
     }
     applyingTemplateRef.current = true;
     try {
       await loadSelectedTemplate(template, templateFrame);
+      if (mode !== 'admin-template' && canvasManagerRef.current) {
+        canvasManagerRef.current.templateRestoreFailed = false;
+      }
     } catch (error) {
       if (mode === 'admin-template' && canvasManagerRef.current) {
         canvasManagerRef.current.templateRestoreFailed = true;
@@ -2643,7 +2673,7 @@ export default function Designer({
       applyingTemplateRef.current = false;
     }
     scheduleAutosave();
-  }, [loadSelectedTemplate, scheduleAutosave, templateFrame, mode]);
+  }, [loadSelectedTemplate, scheduleAutosave, templateFrame, mode, artworkIdProp, templateId, openingTemplate?.failed]);
 
   // Export handlers
   const handleExportPdf = useCallback(async () => {
@@ -3257,12 +3287,20 @@ export default function Designer({
           )}
           {(openingDesignTemplate || openingSavedArtwork) && (
             <div className="absolute inset-0 z-[60] flex flex-col items-center justify-center gap-4 bg-[#f0f2f5] p-6">
-              {openingDesignTemplate && openingThumbnail && (!openingFailed || mode === "admin-template") && (
+              {openingDesignTemplate && openingThumbnail && (
                 <img src={openingThumbnail} alt="Selected template preview" className={openingFailed ? "max-h-[42%] max-w-[85%] object-contain shadow-md" : "max-h-[75%] max-w-[90%] rounded-sm object-contain shadow-md"} />
               )}
               {openingFailed ? (
                 <div role="alert" className="text-center text-sm text-slate-700">
-                  <p>{openingSavedArtwork ? 'This saved artwork could not be opened.' : 'This template could not be opened.'}</p>
+                  <p>{openingSavedArtwork ? 'This saved artwork could not be opened.' : missing && mode !== 'admin-template'
+                    ? 'Preview only. An image is unavailable, so this template cannot be edited or printed yet.'
+                    : 'This template could not be opened.'}</p>
+                  {mode !== 'admin-template' && !openingSavedArtwork && (
+                    <a href="/templates" className="mr-4 inline-block font-semibold text-violet-700 underline">Choose another template</a>
+                  )}
+                  {openingSavedArtwork && templateId && mode !== 'admin-template' && mode !== 'order-artwork' && (
+                    <a href={`?templateId=${encodeURIComponent(templateId)}`} target="_blank" rel="noopener noreferrer" className="mr-4 inline-block font-semibold text-violet-700 underline">Open original template separately</a>
+                  )}
                   {mode === 'admin-template' && <p>Check missing images, layer data or access permissions. Saving is blocked to protect the original.</p>}
                   <button type="button" onClick={() => window.location.reload()} className="mt-2 font-semibold text-violet-700 underline">Try again</button>
                 </div>
