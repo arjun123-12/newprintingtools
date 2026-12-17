@@ -153,6 +153,13 @@ Route::prefix('client-brief')
         Route::post('/{token}/approve', [ClientBriefController::class, 'approve'])->where('token', '[A-Za-z0-9]+')->middleware('throttle:10,1');
     });
 
+Route::prefix('invoice-payment/{token}')->middleware(['throttle:30,1,invoice-view', 'cache.headers:no_store;private'])
+    ->controller(\App\Http\Controllers\Api\V1\Public\InvoicePaymentController::class)->group(function () {
+        Route::get('/', 'show');
+        Route::post('payment-session', 'session')->middleware('throttle:6,1,invoice-session');
+        Route::post('process-payment', 'pay')->middleware('throttle:6,1,invoice-pay');
+    });
+
 // Customer Proof Review & Approval Portal (unguessable token link)
 Route::prefix('order-review')
     ->middleware('throttle:60,1')

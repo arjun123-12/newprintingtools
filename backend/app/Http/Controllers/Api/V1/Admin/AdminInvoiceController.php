@@ -13,7 +13,7 @@ use App\Models\Payment;
 use App\Models\Product;
 use App\Models\User;
 use App\Services\Notification\OrderNotificationService;
-use App\Services\Order\ManualOrderService;
+use App\Services\Invoice\InvoicePaymentLink;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -22,7 +22,6 @@ use Illuminate\Support\Str;
 class AdminInvoiceController extends Controller
 {
     public function __construct(
-        protected ManualOrderService $manualOrderService,
         protected OrderNotificationService $notificationService
     ) {}
 
@@ -63,7 +62,6 @@ class AdminInvoiceController extends Controller
                 },
                 'items.product:id,name,sku',
                 'invoice',
-                'activeReviewLink',
             ]);
 
         // Filter by Payment Status
@@ -159,14 +157,6 @@ class AdminInvoiceController extends Controller
             ];
         }
 
-        $frontendUrl = rtrim(ManualOrderService::getLiveFrontendUrl(), '/');
-        $orders->each(function (Order $order) use ($frontendUrl) {
-            $link = $order->activeReviewLink;
-            $order->setAttribute(
-                'payment_link',
-                $link && $link->isValid() ? $frontendUrl . '/orders/review/' . $link->token : null
-            );
-        });
 
         return response()->json([
             'success' => true,
@@ -797,12 +787,7 @@ class AdminInvoiceController extends Controller
             return response()->json(['success' => false, 'message' => 'Add a customer email before sending this invoice.'], 422);
         }
 
-        $order->load('activeReviewLink');
-        $link = $order->activeReviewLink;
-        if (!$link || !$link->isValid()) {
-            $link = $this->manualOrderService->generateReviewLink($order, $request->user());
-        }
-        $paymentUrl = rtrim(ManualOrderService::getLiveFrontendUrl(), '/') . '/orders/review/' . $link->token;
+        [$paymentUrl] = InvoicePaymentLink::generate($order);
         $sent = $this->notificationService->sendInvoicePaymentLink($order, $paymentUrl, $customerEmail);
         if (!$sent) {
             return response()->json(['success' => false, 'message' => 'Invoice saved, but the email could not be sent. Please check mail settings and try again.'], 502);
@@ -827,10 +812,10 @@ class AdminInvoiceController extends Controller
     /** Return a reusable payment URL for copying from the invoice panel. */
     public function paymentLink(Request $request, string $id): JsonResponse
     {
-        $order = Order::with(['invoice', 'activeReviewLink'])->where('id', $id)->orWhere('order_number', $id)->first();
+        $order = Order::with(['invoice'])->where('id', $id)->orWhere('order_number', $id)->first();
         if (!$order) {
             $invoice = Invoice::where('id', $id)->orWhere('invoice_number', $id)->first();
-            $order = $invoice ? Order::with(['invoice', 'activeReviewLink'])->find($invoice->order_id) : null;
+            $order = $invoice ? Order::with(['invoice'])->find($invoice->order_id) : null;
         }
 
         if (!$order || !$order->invoice) {
@@ -843,16 +828,12 @@ class AdminInvoiceController extends Controller
             return response()->json(['success' => false, 'message' => 'Set an invoice total greater than zero before creating a payment link.'], 422);
         }
 
-        $link = $order->activeReviewLink;
-        if (!$link || !$link->isValid()) {
-            $link = $this->manualOrderService->generateReviewLink($order, $request->user());
-        }
-        $paymentUrl = rtrim(ManualOrderService::getLiveFrontendUrl(), '/') . '/orders/review/' . $link->token;
+        [$paymentUrl, $expires] = InvoicePaymentLink::generate($order);
 
         return response()->json([
             'success' => true,
             'message' => 'Payment link ready to share.',
-            'data' => ['payment_url' => $paymentUrl, 'expires_at' => $link->expires_at?->toIso8601String()],
+            'data' => ['payment_url' => $paymentUrl, 'expires_at' => $expires->toIso8601String()],
         ]);
     }
 

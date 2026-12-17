@@ -17,6 +17,8 @@ const AiSupportChatWidget = dynamic(
 
 export function ConditionalShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  if (pathname.startsWith('/invoices/pay/')) return <>{children}</>;
+
   const isAdminPath = pathname.startsWith('/admin') || pathname.startsWith('/client-brief-admin');
   const isStandalone = pathname.startsWith('/admin') || pathname.startsWith('/design');
 

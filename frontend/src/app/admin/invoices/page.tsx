@@ -101,26 +101,23 @@ export default function AdminInvoicesPage() {
   const [paymentLinkError, setPaymentLinkError] = useState<string | null>(null);
   const [isLoadingPaymentLink, setIsLoadingPaymentLink] = useState(false);
 
+  const linkRequest = React.useRef(0);
+  const [sendStatus, setSendStatus] = useState('');
   const handleOpenPaymentLink = async (order: TaxInvoiceOrder) => {
     setPaymentLinkOrder(order);
     setPaymentLinkError(null);
-    setPaymentLinkValue(order.payment_link || '');
-    if (order.payment_link) return;
-
+    const request = ++linkRequest.current;
+    setPaymentLinkValue('');
+    setSendStatus('');
     setIsLoadingPaymentLink(true);
     try {
       const response = await invoiceService.getPaymentLink(order.id);
-      setPaymentLinkValue(response.data.payment_url);
-      setOrders((current) => current.map((item) => item.id === order.id
-        ? { ...item, payment_link: response.data.payment_url }
-        : item));
-      setSelectedInvoiceOrder((current) => current?.id === order.id
-        ? { ...current, payment_link: response.data.payment_url }
-        : current);
+      if (request === linkRequest.current) setPaymentLinkValue(response.data.payment_url);
     } catch (err: any) {
+      if (request !== linkRequest.current) return;
       setPaymentLinkError(err?.response?.data?.message || err?.message || 'Could not create payment link.');
     } finally {
-      setIsLoadingPaymentLink(false);
+      if (request === linkRequest.current) setIsLoadingPaymentLink(false);
     }
   };
 
@@ -1289,7 +1286,7 @@ export default function AdminInvoicesPage() {
                   />
                 </label>
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-[11px] text-slate-500">The same active link is reused when you send the invoice email.</span>
+                  <span className="text-[11px] text-slate-500">Direct invoice payment · Valid for 30 days</span>
                   <button
                     onClick={() => copyToClipboard(paymentLinkValue)}
                     className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-violet-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-violet-500"
@@ -1298,6 +1295,21 @@ export default function AdminInvoicesPage() {
                     {copiedText === paymentLinkValue ? 'Copied' : 'Copy link'}
                   </button>
                 </div>
+                <div className="flex gap-5 text-sm font-semibold text-sky-300">
+                  <a target="_blank" rel="noreferrer" href={paymentLinkValue}>Preview invoice</a>
+                  <a target="_blank" rel="noreferrer" href={"https://wa.me/?text=" + encodeURIComponent(paymentLinkValue)}>WhatsApp</a>
+                  <button disabled={sendStatus === "Sending…"} onClick={async () => {
+                    const request = linkRequest.current;
+                    setSendStatus("Sending…");
+                    try {
+                      const result = await invoiceService.sendPaymentLink(paymentLinkOrder.id);
+                      if (request === linkRequest.current) setSendStatus(result.message);
+                    } catch {
+                      if (request === linkRequest.current) setSendStatus("Could not email this invoice. Check the customer email and try again.");
+                    }
+                  }}>Send email</button>
+                </div>
+                <p role="status" className="text-xs text-slate-300">{sendStatus}</p>
               </>
             ) : null}
           </div>

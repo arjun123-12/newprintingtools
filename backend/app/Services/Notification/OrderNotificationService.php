@@ -38,7 +38,7 @@ class OrderNotificationService
             . "Your invoice {$invoiceNumber} is ready.\n"
             . "Amount due: AUD \${$amount}\n"
             . ($dueDate ? "Due date: {$dueDate}\n" : '')
-            . "\nView your order and complete payment securely here:\n{$paymentUrl}\n\n"
+            . "\nView your invoice and complete payment securely here:\n{$paymentUrl}\n\n"
             . "Warm regards,\nErry Imprints\nInfo@erryimprints.com.au";
 
         try {

@@ -157,7 +157,7 @@ class PaymentGatewayService
      * @param User|null $user
      * @return array
      */
-    public function processPayment(Order $order, string $authKey, ?User $user = null): array
+    public function processPayment(Order $order, string $authKey, ?User $user = null, bool $invoiceOnly = false): array
     {
         // 1. Idempotency check: If order is already paid, do not re-process
         if ($order->payment_status === PaymentStatus::PAID) {
@@ -229,7 +229,7 @@ class PaymentGatewayService
 
         // In BPOINT API: responseCode "0" represents Approved transaction
         if ($responseCode === '0') {
-            return DB::transaction(function () use ($order, $txn, $authKey, $user, $receiptNumber, $txnNumber, $authoriseId) {
+            return DB::transaction(function () use ($order, $txn, $authKey, $user, $receiptNumber, $txnNumber, $authoriseId, $invoiceOnly) {
                 // Idempotency check on payments table
                 $existingPayment = Payment::where('order_id', $order->id)
                     ->where('status', 'succeeded')
@@ -262,7 +262,8 @@ class PaymentGatewayService
                 // Update order to paid & processing
                 $order->update([
                     'payment_status' => PaymentStatus::PAID,
-                    'status' => OrderStatus::PROCESSING,
+                    'status' => $invoiceOnly && $order->status !== OrderStatus::PENDING_PAYMENT
+                        ? $order->status : OrderStatus::PROCESSING,
                 ]);
 
                 if ($order->applied_reward_code && (float) $order->discount_amount > 0) {
@@ -276,6 +277,11 @@ class PaymentGatewayService
                             'redeemed_at' => now(),
                             'redeemed_order_id' => $order->id,
                         ]);
+                }
+
+                if ($invoiceOnly) {
+                    $order->invoice()->update(['status' => 'paid']);
+                    return ['success' => true, 'paid' => true, 'receipt_number' => $receiptNumber];
                 }
 
                 // Clear customer's shopping cart after confirmed payment
