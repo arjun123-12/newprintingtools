@@ -1,5 +1,14 @@
 # Template restoration review
 
+## Follow-up on the supplied Magnific failure
+
+The public template ending in d8e4 was subsequently available via a read-only request. Two image layers each stored the same temporary provider URL in all three source fields. Both production proxy requests returned 400. Both direct downloads returned 200 with PNG bytes and an octet-stream header. The upstream reason for the different HTTP statuses remains unknown.
+
+- Preserved the two exact unmodified PNGs in backend/resources/template-assets/magnific. Include both files in the release. DesignerController serves these copies for their exact provider paths and resolves legacy first-party storage links against storage disks.
+- imageUrl.ts tries the CORS-capable Magnific download directly and validates the PNG signature before conversion. The proxy remains a fallback. Designer.tsx replaces temporary references with stored upload URLs during a successful save. backgroundRemoval.ts now uses the Laravel persistence endpoint for new removals.
+- Tested the public template snapshot in local Chrome with the provider blocked, the recovered PNGs and simulated uploads and saves. Both images and 16 of 16 top-level layers restored. Opening caused no write. The saved fixture contained no Magnific links. No live template was edited.
+- The expanded Laravel regression suite passed 11 tests and 91 assertions. TypeScript passed. Other templates whose provider bytes and stored copies are both missing still require recovery from an original file or backup.
+
 ## Scope and release status
 
 Local changes only. No deployment, VPS migration commands, bucket policy edits, production database writes, object deletions, data migrations or URL rewrites were performed. Laravel regression writes used the testing database with transaction rollback and isolated storage. Browser integration tests used simulated API responses.

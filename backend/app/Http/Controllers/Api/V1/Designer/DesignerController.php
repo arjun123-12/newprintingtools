@@ -412,6 +412,32 @@ class DesignerController extends Controller
             ], 400);
         }
 
+        // Public template exports that only retained a temporary provider URL.
+        // Match the entire URL and asset ID. Never substitute another image.
+        if (preg_match('~^https://api\.magnific\.com/v1/ai/beta/images/download/([a-f0-9-]{36})/high\.png$~D', $target, $match)) {
+            $copy = resource_path('template-assets/magnific/' . $match[1] . '.png');
+            if (is_file($copy)) {
+                return response()->file($copy, [
+                    'Content-Type' => 'image/png',
+                    'X-Content-Type-Options' => 'nosniff',
+                    'Access-Control-Allow-Origin' => '*',
+                    'Cache-Control' => 'public, max-age=86400',
+                ]);
+            }
+        }
+
+        // Old templates also contain absolute first-party image URLs. Resolve
+        // their keys through storage instead of making an HTTP call back to nginx.
+        $cdn = rtrim((string) config('filesystems.disks.r2_public.url'), '/');
+        $publicCdn = $cdn !== '' && str_starts_with($target, $cdn . '/');
+        if (!preg_match('/[?&](?:signature|X-Amz-Signature)=/i', $target)) {
+            if ($publicCdn) {
+                $target = '/storage/' . substr(explode('?', $target, 2)[0], strlen($cdn) + 1);
+            } elseif (preg_match('~^https?://(?:(?:www|artwork)\.)?(?:erryimprints|printecommerce)\.com\.au/((?:(?:api/v1/)?storage/|public/storage/)?(?:designer/(?!proxy-image)|templates/|images/|products/)[^?#]+)(?:\?[^#]*)?$~iD', $target, $match)) {
+                $target = '/' . $match[1];
+            }
+        }
+
         // 1. Direct local / R2 storage path or URL
         if (
             str_starts_with($target, '/') ||
@@ -481,7 +507,22 @@ class DesignerController extends Controller
                 && !str_starts_with($lowerRelative, 'designer/psd-assets/')
                 && !str_starts_with($lowerRelative, 'designer/processed/')
                 && !str_starts_with($lowerRelative, 'images/');
-            $resolvedDisk = $objectStorage->resolveReadableDisk(null, $relative, $preferPublic);
+            if ($publicCdn) {
+                // A public CDN URL must never select the private bucket.
+                $resolvedDisk = null;
+                foreach (['r2_public', 'public'] as $publicDisk) {
+                    try {
+                        if (Storage::disk($publicDisk)->exists($relative)) {
+                            $resolvedDisk = $publicDisk;
+                            break;
+                        }
+                    } catch (\Throwable) {
+                        // The local public copy may still exist during migration.
+                    }
+                }
+            } else {
+                $resolvedDisk = $objectStorage->resolveReadableDisk(null, $relative, $preferPublic);
+            }
             if ($resolvedDisk && $resolvedDisk !== 'local') {
                 $ext = strtolower(pathinfo($relative, PATHINFO_EXTENSION));
                 $fontMimes = [
@@ -504,6 +545,7 @@ class DesignerController extends Controller
                     cors: true
                 );
             }
+            return response()->json(['success' => false, 'message' => 'Image missing from template storage.'], 404);
         }
 
         // 2. Validate URL domain against allowed artwork & storage origins

@@ -28,32 +28,6 @@ const API_URL =
   process.env.NEXT_PUBLIC_API_URL ??
   'http://127.0.0.1:8000/api/v1';
 
-export const MAGNIFIC_API_KEY =
-  process.env.NEXT_PUBLIC_MAGNIFIC_API_KEY ||
-  process.env.NEXT_PUBLIC_FREEPIK_API_KEY ||
-  'MS298ef362fc4148869212e3ba881f6bf2';
-
-export const MAGNIFIC_API_URL =
-  process.env.NEXT_PUBLIC_MAGNIFIC_API_URL ||
-  process.env.NEXT_PUBLIC_FREEPIK_API_URL ||
-  'https://api.magnific.com/v1';
-
-/**
- * Standard Magnific API options for background removal:
- * method: 'POST',
- * headers: {
- *   'x-magnific-api-key': 'MS298ef362fc4148869212e3ba881f6bf2',
- *   'Content-Type': 'application/x-www-form-urlencoded'
- * }
- */
-export const magnificBackgroundOptions = {
-  method: 'POST',
-  headers: {
-    'x-magnific-api-key': MAGNIFIC_API_KEY,
-    'Content-Type': 'application/x-www-form-urlencoded',
-  },
-};
-
 /**
  * Unwrap proxy image URL if nested
  */
@@ -65,7 +39,7 @@ export function unwrapProxyImageUrl(rawUrl: string): string {
       if (!parsedUrl.pathname.includes('/proxy-image')) {
         return currentUrl;
       }
-      const nestedUrl = parsedUrl.searchParams.get('url');
+      const nestedUrl = parsedUrl.searchParams.get('url') || parsedUrl.searchParams.get('path');
       if (!nestedUrl || nestedUrl === currentUrl) {
         return currentUrl;
       }
@@ -160,56 +134,7 @@ export async function removeImageBackground(
     message: 'Removing background with Magnific AI...',
   });
 
-  // 1. Direct Magnific API call with specified options
-  try {
-    const body = new URLSearchParams({
-      image_url: publicUrl,
-    });
-
-    const options = {
-      method: 'POST',
-      headers: {
-        'x-magnific-api-key': MAGNIFIC_API_KEY,
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: body.toString(),
-    };
-
-    const directResponse = await fetch(
-      `${MAGNIFIC_API_URL}/ai/beta/remove-background`,
-      options
-    );
-
-    if (directResponse.ok) {
-      const result = await directResponse.json();
-      const processedUrl =
-        result.high_resolution ||
-        result.url ||
-        result.preview;
-
-      if (processedUrl) {
-        onProgress?.({
-          stage: 'complete',
-          message: 'Background removed successfully.',
-        });
-
-        return {
-          url: processedUrl,
-          fileUrl: processedUrl,
-          original: result.original || publicUrl,
-        };
-      }
-    } else {
-      console.warn(
-        `Direct Magnific background removal returned status ${directResponse.status}:`,
-        await directResponse.text().catch(() => '')
-      );
-    }
-  } catch (directErr) {
-    console.warn('Direct Magnific AI remove-background failed, trying backend fallback:', directErr);
-  }
-
-  // 2. Fallback to Laravel backend API
+  // Laravel persists the transparent PNG before returning its stable application URL.
   const token = getAuthToken();
   const backendResponse = await fetch(
     `${API_URL}/freepik/remove-background`,

@@ -64,7 +64,7 @@ import {
 } from '@/services/designTemplateService';
 import { useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/services/api/client';
-import { formatImageUrl, urlToSafeDataUrl } from '@/utils/imageUrl';
+import { formatImageUrl, isMagnificDownload, urlToSafeDataUrl } from '@/utils/imageUrl';
 import { AlertTriangle } from 'lucide-react';
 import {
   getAuthToken,
@@ -713,7 +713,7 @@ export default function Designer({
 
         const existingOriginal = anyObj.originalSrc || anyObj.get?.('originalSrc');
         const preserveOriginal =
-          existingOriginal && !isEmbeddedImageSource(existingOriginal)
+          existingOriginal && !isEmbeddedImageSource(existingOriginal) && !isMagnificDownload(existingOriginal)
             ? existingOriginal
             : storedUrl;
 
@@ -772,7 +772,19 @@ export default function Designer({
 
       if (value && typeof value === 'object') {
         for (const key of Object.keys(value)) {
-          value[key] = await walk(value[key]);
+          if (['src', 'originalSrc', 'sourceUrl', 'processedUrl', 'url', 'source', 'backgroundImage', 'overlayImage'].includes(key)
+              && isMagnificDownload(value[key])) {
+            const temporaryUrl = value[key];
+            let storedUrl = canvasImageUploadCacheRef.current.get(temporaryUrl);
+            if (!storedUrl) {
+              const png = await urlToSafeDataUrl(temporaryUrl, 15000, true);
+              storedUrl = await uploadEmbeddedImageSource(png);
+              canvasImageUploadCacheRef.current.set(temporaryUrl, storedUrl);
+            }
+            value[key] = storedUrl;
+          } else {
+            value[key] = await walk(value[key]);
+          }
         }
       }
 

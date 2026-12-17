@@ -10,6 +10,11 @@ const API_URL = (
 const BACKEND_BASE_URL = API_URL.replace(/\/api\/v1\/?$/, '');
 const R2_PUBLIC_URL = (process.env.NEXT_PUBLIC_R2_PUBLIC_URL || '').replace(/\/$/, '');
 
+export function isMagnificDownload(value: unknown): boolean {
+  return typeof value === 'string' &&
+    /^https:\/\/api\.magnific\.com\/v1\/ai\/beta\/images\/download\/[a-f\d-]{36}\/(?:high|low|preview)\.png(?:\?.*)?$/i.test(value);
+}
+
 function isDirectCorsCdnUrl(value: string): boolean {
   if (!value.startsWith('http://') && !value.startsWith('https://')) {
     return false;
@@ -180,7 +185,11 @@ export async function urlToSafeDataUrl(
   } else {
     const formatted = formatImageUrl(trimmed);
 
-    if (signed && recoveryUrl) {
+    if (isMagnificDownload(trimmed)) {
+      // These URLs can be accessible to the browser while the provider rejects VPS requests.
+      addCandidate(trimmed);
+      addCandidate(getProxiedImageUrl(trimmed));
+    } else if (signed && recoveryUrl) {
       addCandidate(formatted);
     } else if (isDirectCorsCdnUrl(formatted)) {
       // Load verified CORS-enabled R2 CDN images directly first, falling back to PHP proxy if needed
@@ -236,8 +245,13 @@ export async function urlToSafeDataUrl(
         return normalizeSvgString(text).dataUrl;
       }
 
-      const blob = await res.blob();
+      let blob = await res.blob();
       if (!blob || blob.size === 0) continue;
+      if (isMagnificDownload(trimmed)) {
+        const bytes = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
+        if (![137, 80, 78, 71, 13, 10, 26, 10].every((byte, i) => bytes[i] === byte)) continue;
+        blob = blob.slice(0, blob.size, 'image/png');
+      }
 
       const dataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();

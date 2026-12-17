@@ -7,6 +7,7 @@ use Aws\Credentials\Credentials;
 use Aws\Signature\S3SignatureV4;
 use GuzzleHttp\Psr7\Request;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
@@ -15,6 +16,59 @@ use Tests\TestCase;
 class TemplateRestoreTest extends TestCase
 {
     use DatabaseTransactions;
+
+    public function test_new_background_removal_returns_stored_png_instead_of_temporary_download(): void
+    {
+        config(['filesystems.r2_options.enabled' => false, 'services.magnific.api_key' => 'fixture',
+            'services.magnific.api_url' => 'https://api.magnific.com/v1']);
+        Storage::persistentFake('public');
+        Storage::persistentFake('local');
+        $temporary = 'https://api.magnific.com/v1/ai/beta/images/download/' . Str::uuid() . '/high.png';
+        $bytes = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=');
+        Http::preventStrayRequests();
+        Http::fake([
+            'api.magnific.com/v1/ai/beta/remove-background' => Http::response(['high_resolution' => $temporary]),
+            $temporary => Http::response($bytes, 200, ['Content-Type' => 'application/octet-stream']),
+        ]);
+        $response = $this->postJson('/api/v1/freepik/remove-background', ['image_url' => 'https://example.com/photo.jpg'])->assertOk();
+        $path = parse_url($response->json('data.file_url'), PHP_URL_PATH);
+        $this->assertStringStartsWith('/api/v1/designer/removed-backgrounds/', $path);
+        $this->assertSame($bytes, $this->get($path)->assertOk()->streamedContent());
+    }
+
+    public function test_recovered_magnific_layers_serve_exact_png_when_origin_rejects_vps(): void
+    {
+        Http::fake(['*' => Http::response('Bad request', 400)]);
+        foreach (['73352e9d-f2b6-48b1-888b-e45a2de0b9d5', '33173052-f2dc-4d51-b77f-085db4893eb6'] as $id) {
+            $url = "https://api.magnific.com/v1/ai/beta/images/download/$id/high.png";
+            $response = $this->get('/api/v1/designer/proxy-image?url=' . rawurlencode($url));
+            $response->assertOk()->assertHeader('Content-Type', 'image/png');
+            $this->assertSame($id . '.png', $response->getFile()->getFilename());
+            $this->assertSame(IMAGETYPE_PNG, getimagesize($response->getFile()->getPathname())[2]);
+        }
+        Http::assertNothingSent();
+    }
+
+    public function test_absolute_storage_urls_survive_migration_when_remote_http_fails(): void
+    {
+        config(['filesystems.r2_options.enabled' => true, 'filesystems.disks.r2_public.url' => 'https://cdn.test/assets']);
+        foreach (['r2_private', 'r2_public', 'public', 'local'] as $disk) Storage::persistentFake($disk);
+        Http::fake(['*' => Http::response('Missing', 404)]);
+        $bytes = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=');
+        foreach (['public', 'r2_public'] as $disk) {
+            $key = 'designer/photos/test ' . Str::uuid() . '.png';
+            Storage::disk($disk)->put($key, $bytes);
+            foreach (['https://erryimprints.com.au/storage/', 'https://artwork.printecommerce.com.au/api/v1/storage/',
+                'https://cdn.test/assets/', 'https://erryimprints.com.au/'] as $base) {
+                $target = $base . str_replace(' ', '%20', $key) . '?v=123';
+                $response = $this->get('/api/v1/designer/proxy-image?url=' . rawurlencode($target));
+                $this->assertSame($bytes, $response->assertOk()->streamedContent());
+            }
+        }
+        Http::assertNothingSent();
+        $this->get('/api/v1/designer/proxy-image?url=' . rawurlencode('https://cdn.test/assets/orders/private.png'))->assertForbidden();
+        $this->get('/api/v1/designer/proxy-image?url=' . rawurlencode('https://other.test/storage/' . $key))->assertForbidden();
+    }
 
     public function test_staff_and_admin_round_trip_both_sides(): void
     {
