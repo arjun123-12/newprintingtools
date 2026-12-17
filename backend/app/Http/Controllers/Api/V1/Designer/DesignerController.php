@@ -416,9 +416,18 @@ class DesignerController extends Controller
         // Match the entire URL and asset ID. Never substitute another image.
         if (preg_match('~^https://api\.magnific\.com/v1/ai/beta/images/download/([a-f0-9-]{36})/high\.png$~D', $target, $match)) {
             $storage = app(ObjectStorageService::class);
-            $key = 'designer/removed-backgrounds/magnific-' . $match[1] . '.png';
-            if ($disk = $storage->resolveReadableDisk(null, $key, false)) {
-                return $storage->streamResponse($disk, $key, 'image/png', inline: true, cors: true);
+            foreach (['png', 'jpg', 'jpeg', 'webp'] as $extension) {
+                $key = 'designer/removed-backgrounds/magnific-' . $match[1] . '.' . $extension;
+                if ($disk = $storage->resolveReadableDisk(null, $key, false)) {
+                    $mime = Storage::disk($disk)->mimeType($key) ?: match ($extension) {
+                        'jpg', 'jpeg' => 'image/jpeg',
+                        'webp' => 'image/webp',
+                        default => 'image/png',
+                    };
+                    if (str_starts_with($mime, 'image/')) {
+                        return $storage->streamResponse($disk, $key, $mime, inline: true, cors: true);
+                    }
+                }
             }
             $copy = resource_path('template-assets/magnific/' . $match[1] . '.png');
             if (is_file($copy)) {

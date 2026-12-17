@@ -82,6 +82,25 @@ class TemplateRestoreTest extends TestCase
         $this->assertSame($bytes, $response->streamedContent());
     }
 
+    public function test_legacy_png_url_can_serve_original_jpeg_from_private_r2(): void
+    {
+        config(['filesystems.r2_options.enabled' => true]);
+        $disk = Storage::fake('r2_private');
+        $id = (string) Str::uuid();
+        $bytes = file_get_contents(resource_path('template-assets/magnific/73352e9d-f2b6-48b1-888b-e45a2de0b9d5.png'));
+        $image = imagecreatetruecolor(2, 2);
+        ob_start();
+        imagejpeg($image);
+        $bytes = ob_get_clean();
+        imagedestroy($image);
+        $disk->put("designer/removed-backgrounds/magnific-$id.jpg", $bytes);
+        Http::preventStrayRequests();
+        $url = "https://api.magnific.com/v1/ai/beta/images/download/$id/high.png";
+        $response = $this->get('/api/v1/designer/proxy-image?url=' . rawurlencode($url))->assertOk()
+            ->assertHeader('Content-Type', 'image/jpeg');
+        $this->assertSame($bytes, $response->streamedContent());
+    }
+
     public function test_recovered_magnific_layers_serve_exact_png_when_origin_rejects_vps(): void
     {
         Http::fake(['*' => Http::response('Bad request', 400)]);
