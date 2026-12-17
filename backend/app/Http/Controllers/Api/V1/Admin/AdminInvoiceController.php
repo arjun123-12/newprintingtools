@@ -769,7 +769,7 @@ class AdminInvoiceController extends Controller
             $order = $invoice ? Order::with(['user', 'invoice'])->find($invoice->order_id) : null;
         }
 
-        if (!$order || !$order->invoice) {
+        if (!$order) {
             return response()->json(['success' => false, 'message' => 'Invoice not found.'], 404);
         }
 
@@ -818,7 +818,7 @@ class AdminInvoiceController extends Controller
             $order = $invoice ? Order::with(['invoice'])->find($invoice->order_id) : null;
         }
 
-        if (!$order || !$order->invoice) {
+        if (!$order) {
             return response()->json(['success' => false, 'message' => 'Invoice not found.'], 404);
         }
         if ((string) ($order->payment_status->value ?? $order->payment_status) === 'paid') {

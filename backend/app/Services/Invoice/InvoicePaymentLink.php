@@ -7,11 +7,34 @@ use App\Enums\PaymentStatus;
 use App\Models\Invoice;
 use App\Models\Order;
 use App\Services\Order\ManualOrderService;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 final class InvoicePaymentLink
 {
     public static function generate(Order $order): array
     {
+        if (!$order->invoice) {
+            // The invoice ledger also lists manual orders before their first invoice is issued.
+            DB::transaction(function () use ($order) {
+                $locked = Order::lockForUpdate()->findOrFail($order->id);
+                $order->setRawAttributes($locked->getAttributes(), true);
+                $order->load('invoice');
+                self::check($order);
+                if (!$order->invoice) {
+                    $number = 'INV-' . Str::replaceStart('PO-', '', $order->order_number);
+                    if (Invoice::where('invoice_number', $number)->exists()) {
+                        $number .= '-' . Str::upper(Str::random(6));
+                    }
+                    $order->setRelation('invoice', $order->invoice()->create([
+                        'invoice_number' => $number,
+                        'status' => 'issued',
+                        'issued_at' => today(),
+                        'due_at' => today()->addDays(14),
+                    ]));
+                }
+            });
+        }
         self::check($order);
         $expires = now()->addDays(30)->endOfDay();
         $token = self::sign($order, $expires->timestamp);
@@ -45,8 +68,8 @@ final class InvoicePaymentLink
     private static function check(Order $order, bool $allowPaid = false): void
     {
         abort_if(in_array($order->status, [OrderStatus::CANCELLED, OrderStatus::REFUNDED], true)
-            || in_array($order->invoice->status, ['void', 'cancelled', 'refunded'], true)
-            || (!$allowPaid && $order->invoice->status === 'paid')
+            || in_array($order->invoice?->status, ['void', 'cancelled', 'refunded'], true)
+            || (!$allowPaid && $order->invoice?->status === 'paid')
             || !in_array($order->payment_status, $allowPaid
                 ? [PaymentStatus::UNPAID, PaymentStatus::FAILED, PaymentStatus::PAID]
                 : [PaymentStatus::UNPAID, PaymentStatus::FAILED], true)

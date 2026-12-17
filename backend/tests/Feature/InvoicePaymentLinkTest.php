@@ -36,6 +36,31 @@ class InvoicePaymentLinkTest extends TestCase
         return $order->refresh();
     }
 
+    public function test_manual_order_without_invoice_issues_one_reusable_direct_link(): void
+    {
+        $order = $this->makeOrder();
+        $order->invoice()->delete();
+        $order->update(['order_number' => 'MO-' . Str::random(6)]);
+        Sanctum::actingAs(User::factory()->admin()->create(['is_super_admin' => true, 'is_active' => true]));
+        $endpoint = "/api/v1/admin/invoices/{$order->id}/payment-link";
+        $url = $this->postJson($endpoint)->assertOk()->json('data.payment_url');
+        $this->postJson($endpoint)->assertOk()->assertJsonPath('data.payment_url', $url);
+        $this->assertSame(1, $order->invoice()->count());
+        $this->assertNull($order->activeReviewLink);
+        $this->getJson('/api/v1/invoice-payment/' . basename($url))->assertOk()
+            ->assertJsonPath('number', 'INV-' . $order->order_number);
+    }
+
+    public function test_cancelled_order_cannot_issue_an_invoice(): void
+    {
+        $order = $this->makeOrder();
+        $order->invoice()->delete();
+        $order->update(['status' => OrderStatus::CANCELLED]);
+        Sanctum::actingAs(User::factory()->admin()->create(['is_super_admin' => true, 'is_active' => true]));
+        $this->postJson("/api/v1/admin/invoices/{$order->id}/payment-link")->assertStatus(422);
+        $this->assertFalse($order->invoice()->exists());
+    }
+
     public function test_invoice_link_is_independent_of_review_and_expires(): void
     {
         $order = $this->makeOrder();
