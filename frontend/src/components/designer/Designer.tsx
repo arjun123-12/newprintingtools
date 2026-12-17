@@ -221,6 +221,11 @@ function extractTemplatePages(
   defaultBackgroundColor: string = '#ffffff',
   overridePrintSides?: PrintSides
 ): { pages: PageData[]; sideNames: string[]; printSides: PrintSides } {
+  // Legacy canvases may be JSON strings or a flat array of Fabric layers.
+  let canvas = template.canvas_json ?? template.template_json;
+  if (typeof canvas === 'string') canvas = JSON.parse(canvas);
+  if (Array.isArray(canvas) && (!canvas.length || canvas[0]?.type)) canvas = { objects: canvas };
+  template = { ...template, canvas_json: canvas };
   const defaultEmptyCanvas = {
     version: '6.0.0',
     objects: [],
@@ -233,7 +238,8 @@ function extractTemplatePages(
   // 1. Check if template has an array of pages (e.g. from design_template_pages)
   if (Array.isArray(template.pages) && template.pages.length > 0) {
     template.pages.forEach((p: any, idx: number) => {
-      const pJson = p.canvas_json ?? p.template_json ?? (p.objects ? p : defaultEmptyCanvas);
+      const pJson = p.canvas_json ?? p.template_json ?? p.canvasJson ?? (p.objects ? p : null);
+      if (pJson == null) throw new Error('Missing template page.');
       const parsedJson = typeof pJson === 'string' ? JSON.parse(pJson) : pJson;
       const name = p.product_side?.name ?? p.name ?? (template.pages.length === 2 ? (idx === 0 ? 'Front' : 'Back') : `Page ${idx + 1}`);
       pages.push({
@@ -248,6 +254,7 @@ function extractTemplatePages(
   else if (Array.isArray(template.canvas_json) && template.canvas_json.length > 0) {
     template.canvas_json.forEach((cJson: any, idx: number) => {
       const parsedJson = typeof cJson === 'string' ? JSON.parse(cJson) : cJson;
+      if (!parsedJson) throw new Error('Missing template page.');
       pages.push({
         id: `page-${idx}-${Date.now()}`,
         thumbnail: idx === 0 ? template.thumbnail_url || null : null,
@@ -417,7 +424,7 @@ export default function Designer({
   const designTemplateIdRef = useRef<string | null>(null);
   const readyTemplateIdRef = useRef<string | null>(null);
   const readyArtworkIdRef = useRef<string | null>(null);
-  const loadedTemplateKeyRef = useRef<string | null>(null);
+  const loadedTemplateKeyRef = useRef<{ key: string; manager: CanvasManager } | null>(null);
   const adminTemplateActiveRef = useRef(false);
   const adminTemplateReadyRef = useRef(false);
   const loadSequenceRef = useRef<number>(0);
@@ -1100,7 +1107,7 @@ export default function Designer({
       }
     } catch (error) {
       console.warn('Could not switch artwork page:', error);
-      setPageSwitchError('This page could not be loaded. Please try again.');
+      setPageSwitchError('A page image or layer could not be restored. Reload before saving.');
     } finally {
       switchingPageRef.current = false;
       setSwitchingPage(false);
@@ -1281,10 +1288,15 @@ export default function Designer({
 
     const isAdminTemplateMode = mode === 'admin-template' ||
       (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('mode') === 'admin-template');
-    if (isAdminTemplateMode && !adminTemplateReadyRef.current) {
-      saveQueuedRef.current = true;
-      return;
-    }
+    const sequence = loadSequenceRef.current;
+    const assertRestored = () => {
+      if (isAdminTemplateMode && (!adminTemplateReadyRef.current || readyTemplateIdRef.current !== activeTemplateId ||
+          sequence !== loadSequenceRef.current || canvasManager.templateRestoreFailed || canvasManager.templateRestoring ||
+          switchingPageRef.current || applyingTemplateRef.current)) {
+        throw new Error('Save blocked. Reload the complete template before saving.');
+      }
+    };
+    assertRestored();
 
     const productIdFromUrl =
       typeof window !== 'undefined'
@@ -1318,11 +1330,13 @@ export default function Designer({
     const activePage = updatedPages[activePageIndex] || updatedPages[0];
     const thumbnailUrl = activePage ? activePage.thumbnail || '' : '';
 
-    let frontCanvasJson = updatedPages[0]?.canvasJson || { version: '6.0.0', objects: [], background: '#ffffff' };
+    if (!updatedPages[0]?.canvasJson || (printSides === 'both' && !updatedPages[1]?.canvasJson)) {
+      throw new Error('Save blocked because a template page is missing.');
+    }
+    let frontCanvasJson = updatedPages[0].canvasJson;
     let backCanvasJson = null;
 
     if (printSides === 'both') {
-      frontCanvasJson = updatedPages[0]?.canvasJson || { version: '6.0.0', objects: [], background: '#ffffff' };
       backCanvasJson = updatedPages[1]?.canvasJson || null;
     } else if (printSides === 'back') {
       backCanvasJson = updatedPages[0]?.canvasJson || null;
@@ -1367,7 +1381,7 @@ export default function Designer({
         safeZoneColor: canvasManager.getGuidesSettings()?.safeZoneColor,
         trimColor: canvasManager.getGuidesSettings()?.trimColor,
       },
-      backgroundColor: currentDoc.backgroundColor || '#ffffff',
+      backgroundColor: typeof frontCanvasJson.background === 'string' ? frontCanvasJson.background : currentDoc.backgroundColor || '#ffffff',
       name: currentDoc.name || designNameRef.current,
       print_layout: currentDoc.printLayout || null,
     };
@@ -1383,6 +1397,11 @@ export default function Designer({
     };
 
     // updateTemplateDesign sanitizes the JSON and stores artwork configuration.
+    if (updatedPages.length > 2) {
+      frontCanvasJson = updatedPages.map(page => page.canvasJson);
+      backCanvasJson = null;
+    }
+    assertRestored();
     await updateTemplateDesign(
       activeTemplateId,
       frontCanvasJson,
@@ -1630,6 +1649,9 @@ export default function Designer({
    * Debounce rapid Fabric events (moving, typing, scaling) into one API save.
    */
   const scheduleAutosave = useCallback(() => {
+    const manager = canvasManagerRef.current;
+    if (manager?.adminTemplateId && (!adminTemplateReadyRef.current || manager.templateRestoring ||
+        manager.templateRestoreFailed || switchingPageRef.current || applyingTemplateRef.current)) return;
     setSaveStatus('unsaved');
     setSaveError(null);
 
@@ -1713,13 +1735,21 @@ export default function Designer({
     const currentMode = mode || '';
     const loadKey = `${activeTmplId}:${prodId}:${currentMode}`;
 
-    if (loadedTemplateKeyRef.current === loadKey) {
+    if (loadedTemplateKeyRef.current?.key === loadKey && loadedTemplateKeyRef.current.manager === canvasManager) {
       return;
     }
 
     let isMounted = true;
     const currentSequence = ++loadSequenceRef.current;
-    if (mode === 'admin-template') adminTemplateReadyRef.current = false;
+    readyTemplateIdRef.current = null;
+    loadedTemplateKeyRef.current = null;
+    adminTemplateReadyRef.current = false;
+    canvasManager.adminTemplateId = mode === 'admin-template' ? activeTmplId : undefined;
+    canvasManager.templateRestoreFailed = false;
+    saveQueuedRef.current = false;
+    if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+    autosaveTimerRef.current = null;
+    setOpeningTemplate({ id: activeTmplId });
 
     const fetchTemplate = async () => {
       try {
@@ -1735,6 +1765,7 @@ export default function Designer({
         let res: Response;
         if (isAdminMode) {
           res = await fetch(`${API_URL}/admin/templates/${activeTmplId}`, {
+            cache: "no-store",
             headers: {
               Accept: 'application/json',
               ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
@@ -1766,7 +1797,7 @@ export default function Designer({
         const result = await res.json();
         if (!result.success || !result.data) throw new Error('Template is unavailable.');
         if (result.success && result.data && isMounted) {
-          loadedTemplateKeyRef.current = loadKey;
+          if (currentSequence !== loadSequenceRef.current) return;
           designTemplateIdRef.current = String(result.data.id);
           adminTemplateActiveRef.current = Boolean(result.data.is_active);
 
@@ -1801,33 +1832,20 @@ export default function Designer({
             }
           }
 
-          // Priority resolution: Product is the source of truth for physical print dimensions & layout
-          const resolvedSides = (p?.print_sides || t.print_sides || 'front') as PrintSides;
-          const resolvedWidth = p?.width_mm !== null && p?.width_mm !== undefined && p?.width_mm !== ''
-            ? Number(p.width_mm)
-            : (t.width_mm !== null && t.width_mm !== undefined && t.width_mm !== ''
-              ? Number(t.width_mm)
-              : (t.artwork_config?.width || t.widthMm || 90));
-          const resolvedHeight = p?.height_mm !== null && p?.height_mm !== undefined && p?.height_mm !== ''
-            ? Number(p.height_mm)
-            : (t.height_mm !== null && t.height_mm !== undefined && t.height_mm !== ''
-              ? Number(t.height_mm)
-              : (t.artwork_config?.height || t.heightMm || 50));
-          const resolvedMargin = p?.margin_mm !== null && p?.margin_mm !== undefined && p?.margin_mm !== ''
-            ? Number(p.margin_mm)
-            : (t.margin_mm !== null && t.margin_mm !== undefined && t.margin_mm !== ''
-              ? Number(t.margin_mm)
-              : (t.artwork_config?.margin ?? 2));
-          const resolvedBleed = p?.bleed_mm !== null && p?.bleed_mm !== undefined && p?.bleed_mm !== ''
-            ? Number(p.bleed_mm)
-            : (t.bleed_mm !== null && t.bleed_mm !== undefined && t.bleed_mm !== ''
-              ? Number(t.bleed_mm)
-              : (t.artwork_config?.bleed ?? 3));
-          const resolvedSafeArea = p?.safe_area_mm !== null && p?.safe_area_mm !== undefined && p?.safe_area_mm !== ''
-            ? Number(p.safe_area_mm)
-            : (t.safe_area_mm !== null && t.safe_area_mm !== undefined && t.safe_area_mm !== ''
-              ? Number(t.safe_area_mm)
-              : (t.artwork_config?.safeArea ?? t.artwork_config?.safe_area ?? 3));
+          if (!isMounted || currentSequence !== loadSequenceRef.current) return;
+          const saved = t.artwork_config || {};
+          const measure = (field: string, fallback: number) => {
+            const value = isAdminMode
+              ? t[field + '_mm'] ?? saved[field] ?? (field === 'safe_area' ? saved.safeArea : undefined) ?? p?.[field + '_mm']
+              : p?.[field + '_mm'] ?? t[field + '_mm'] ?? saved[field];
+            return value == null || value === '' ? fallback : Number(value);
+          };
+          const resolvedSides = ((isAdminMode && t.print_sides) || p?.print_sides || t.print_sides || 'front') as PrintSides;
+          const resolvedWidth = measure('width', t.widthMm || 90);
+          const resolvedHeight = measure('height', t.heightMm || 50);
+          const resolvedMargin = measure('margin', 2);
+          const resolvedBleed = measure('bleed', 3);
+          const resolvedSafeArea = measure('safe_area', saved.safeArea ?? 3);
 
           setPrintSides(resolvedSides);
           if (resolvedSides === 'back') {
@@ -1838,6 +1856,7 @@ export default function Designer({
 
           // 1. Dynamically initialize artwork canvas using resolved settings
           const resolvedPrintLayout =
+            (isAdminMode && (saved.print_layout || saved.printLayout)) ||
             p?.print_layout ||
             t.print_layout ||
             t.artwork_config?.print_layout ||
@@ -1851,13 +1870,14 @@ export default function Designer({
           const templateArtworkConfig = {
             width: resolvedWidth,
             height: resolvedHeight,
-            unit: 'mm' as const,
+            unit: (isAdminMode && saved.unit) || 'mm',
+            restoringTemplate: true,
             bleed: resolvedBleed,
             safeArea: resolvedSafeArea,
             safe_area: resolvedSafeArea,
             margin: resolvedMargin,
             dpi: t.artwork_config?.dpi || 300,
-            backgroundColor: t.artwork_config?.backgroundColor || t.backgroundColor || '#ffffff',
+            backgroundColor: saved.backgroundColor ?? t.backgroundColor ?? t.background_color ?? '#ffffff',
             name: t.name || designNameRef.current,
             print_layout: resolvedPrintLayout,
             printLayout: resolvedPrintLayout,
@@ -1898,6 +1918,13 @@ export default function Designer({
             templateArtworkConfig.backgroundColor,
             resolvedSides
           );
+          if (isAdminMode) {
+            if (t.canvas_json == null && t.template_json == null && !t.pages?.length) throw new Error('Missing template data.');
+            for (const page of extracted.pages.slice(1)) {
+              await canvasManager.validateTemplatePage(page.canvasJson);
+              if (!isMounted || currentSequence !== loadSequenceRef.current) return;
+            }
+          }
           setPages(extracted.pages);
           setSideNames(extracted.sideNames);
           setActivePageIndex(0);
@@ -1914,8 +1941,9 @@ export default function Designer({
               template_json: firstPage.canvasJson,
               canvas_json: firstPage.canvasJson,
               backgroundColor: templateArtworkConfig.backgroundColor,
-            }, !isAdminMode);
-            if (!isMounted) return;
+            }, true);
+            if (!isMounted || currentSequence !== loadSequenceRef.current) return;
+            loadedTemplateKeyRef.current = { key: loadKey, manager: canvasManager };
             readyTemplateIdRef.current = activeTmplId;
             setOpeningTemplate({ id: activeTmplId, ready: true });
           }
@@ -1937,7 +1965,9 @@ export default function Designer({
           }
         }
       } catch (err) {
-        if (mode === 'admin-template') adminTemplateReadyRef.current = false;
+        if (!isMounted || currentSequence !== loadSequenceRef.current) return;
+        adminTemplateReadyRef.current = false;
+        readyTemplateIdRef.current = null;
         if (isMounted) setOpeningTemplate({ id: activeTmplId, failed: true });
         console.warn('Could not pre-load template:', err);
       }
@@ -1947,6 +1977,7 @@ export default function Designer({
 
     return () => {
       isMounted = false;
+      canvasManager.cancelTemplateRestore();
     };
   }, [templateId, canvasManager, mode, productId, artworkIdProp]);
 
@@ -2470,7 +2501,7 @@ export default function Designer({
         templateArtworkConfig.printLayout = resolvedPrintLayout;
         canvasManagerRef.current.setPrintLayout(resolvedPrintLayout);
       }
-      const newDocSettings = canvasManagerRef.current.initializeArtwork(templateArtworkConfig);
+      const newDocSettings = canvasManagerRef.current.initializeArtwork({ ...templateArtworkConfig, restoringTemplate: true });
       newDocSettings.selectedSizeName = frame?.name;
       canvasManagerRef.current.updateGuidesSettings({
         artworkShape: templateArtworkConfig.guides?.artworkShape || 'rectangle',
@@ -2529,11 +2560,17 @@ export default function Designer({
     applyingTemplateRef.current = true;
     try {
       await loadSelectedTemplate(template, templateFrame);
+    } catch (error) {
+      if (mode === 'admin-template' && canvasManagerRef.current) {
+        canvasManagerRef.current.templateRestoreFailed = true;
+        setPageSwitchError('Template incomplete. Reload before saving.');
+      }
+      throw error;
     } finally {
       applyingTemplateRef.current = false;
     }
     scheduleAutosave();
-  }, [loadSelectedTemplate, scheduleAutosave, templateFrame]);
+  }, [loadSelectedTemplate, scheduleAutosave, templateFrame, mode]);
 
   // Export handlers
   const handleExportPdf = useCallback(async () => {
@@ -2919,7 +2956,7 @@ export default function Designer({
   ]);
 
 
-  const openingCustomerTemplate = Boolean(templateId && !artworkIdProp && mode !== 'admin-template' && mode !== 'order-artwork'
+  const openingDesignTemplate = Boolean(templateId && !artworkIdProp && mode !== 'order-artwork'
     && (openingTemplate?.id !== templateId || !openingTemplate?.ready));
   const openingSavedArtwork = Boolean(artworkIdProp && (openingArtwork?.id !== artworkIdProp || !openingArtwork?.ready));
   const openingFailed = openingSavedArtwork
@@ -3067,14 +3104,15 @@ export default function Designer({
             </div>
           )}
 
-          {(openingCustomerTemplate || openingSavedArtwork) && (
+          {(openingDesignTemplate || openingSavedArtwork) && (
             <div className="absolute inset-0 z-[60] flex flex-col items-center justify-center gap-4 bg-[#f0f2f5] p-6">
-              {openingCustomerTemplate && !openingFailed && openingThumbnail && (
+              {openingDesignTemplate && !openingFailed && openingThumbnail && (
                 <img src={openingThumbnail} alt="Selected template preview" className="max-h-[75%] max-w-[90%] rounded-sm object-contain shadow-md" />
               )}
               {openingFailed ? (
                 <div role="alert" className="text-center text-sm text-slate-700">
                   <p>{openingSavedArtwork ? 'This saved artwork could not be opened.' : 'This template could not be opened.'}</p>
+                  {mode === 'admin-template' && <p>Check missing images, layer data or access permissions. Saving is blocked to protect the original.</p>}
                   <button type="button" onClick={() => window.location.reload()} className="mt-2 font-semibold text-violet-700 underline">Try again</button>
                 </div>
               ) : (

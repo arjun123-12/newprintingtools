@@ -1,3 +1,4 @@
+import { loadVerified } from '../canvas/templateRestore';
 import { StaticCanvas } from 'fabric';
 
 /**
@@ -30,8 +31,8 @@ export async function renderCanvasJsonToThumbnail(
       backgroundColor: parsedJson?.background || fallbackBg,
     });
 
-    if (parsedJson && (parsedJson.objects?.length > 0 || parsedJson.background || parsedJson.backgroundImage)) {
-      await staticCanvas.loadFromJSON(parsedJson);
+    if (parsedJson && (parsedJson.objects?.length > 0 || parsedJson.background || parsedJson.backgroundImage || parsedJson.backgroundColor)) {
+      await loadVerified(staticCanvas, parsedJson);
       const scale = Math.min(canvasEl.width / logicalWidth, canvasEl.height / logicalHeight);
       const offsetX = (canvasEl.width - logicalWidth * scale) / 2;
       const offsetY = (canvasEl.height - logicalHeight * scale) / 2;
@@ -79,8 +80,8 @@ export async function renderCanvasJsonToPrintPreview(
       enableRetinaScaling: false,
     });
 
-    if (parsedJson && (parsedJson.objects?.length > 0 || parsedJson.background)) {
-      await staticCanvas.loadFromJSON(parsedJson);
+    if (parsedJson && (parsedJson.objects?.length > 0 || parsedJson.background || parsedJson.backgroundImage || parsedJson.backgroundColor)) {
+      await loadVerified(staticCanvas, parsedJson);
 
       // Disable objectCaching to ensure Fabric rasterizes crisp vector glyphs & shapes
       // at full export resolution rather than scaling an internal low-res bitmap cache

@@ -735,6 +735,8 @@ Route::middleware(['auth:sanctum', 'admin.access'])
             Route::get('/templates', [DesignTemplateController::class, 'index']);
             Route::post('/templates', [DesignTemplateController::class, 'store']);
             Route::get('/templates/{template}', [DesignTemplateController::class, 'show']);
+            Route::post('/templates/{template}/recover-image', [DesignTemplateController::class, 'recoverImage'])
+                ->middleware('throttle:120,1,template-assets');
             Route::match(['put', 'patch'], '/templates/{template}', [
                 DesignTemplateController::class,
                 'update',

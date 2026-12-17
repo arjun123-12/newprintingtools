@@ -11,7 +11,6 @@ import { TemplatePrintDimensions } from './TemplatePrintDimensions';
 import { TemplateFormData, TemplateFormErrors, ProductOption } from './types';
 import {
   createTemplateDraft,
-  sanitizeCanvasJson,
 } from '@/services/designTemplateService';
 import {
   ArrowLeft,
@@ -245,16 +244,7 @@ export const TemplateForm: React.FC<TemplateFormProps> = ({
               ? formData.safe_area_mm
               : 0,
           artwork_config: formData.artwork_config || null,
-          canvas_json: sanitizeCanvasJson(
-            formData.canvas_json
-          ),
-          ...(formData.back_canvas_json
-            ? {
-              back_canvas_json: sanitizeCanvasJson(
-                formData.back_canvas_json
-              ),
-            }
-            : {}),
+          // Existing artwork is only written by the designer after a verified restore.
         };
 
         const token = getAuthToken();
@@ -742,12 +732,6 @@ export const TemplateForm: React.FC<TemplateFormProps> = ({
           ? {
             artwork_config:
               formData.artwork_config,
-          }
-          : {}),
-        ...(formData.back_canvas_json
-          ? {
-            back_canvas_json:
-              formData.back_canvas_json,
           }
           : {}),
       };

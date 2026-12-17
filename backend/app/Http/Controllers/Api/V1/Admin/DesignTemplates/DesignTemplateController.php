@@ -258,6 +258,77 @@ class DesignTemplateController extends Controller
         ]);
     }
 
+    // A temporary URL can expire long before the design is reviewed. Read
+    // only a referenced designer asset, never fetch a caller-supplied URL.
+    public function recoverImage(Request $request, DesignTemplate $template, ObjectStorageService $storage)
+    {
+        $source = $request->validate(['source' => 'required|string|max:8192'])['source'];
+        $pages = [$template->canvas_json, $template->back_canvas_json];
+        $found = false;
+        array_walk_recursive($pages, static function ($value, $key) use ($source, &$found) {
+            if (in_array($key, ['src', 'source', 'originalSrc', 'sourceUrl', 'url', 'backgroundImage', 'overlayImage'], true)
+                && $value === $source) {
+                $found = true;
+            }
+        });
+        abort_unless($found, 404);
+        $host = strtolower((string) parse_url($source, PHP_URL_HOST));
+        $path = ltrim(rawurldecode((string) parse_url($source, PHP_URL_PATH)), '/');
+        parse_str((string) parse_url($source, PHP_URL_QUERY), $query);
+        $key = null;
+        if (isset($query['X-Amz-Signature'])) {
+            foreach (['r2_private', 'r2_public'] as $disk) {
+                $endpoint = strtolower((string) parse_url((string) config("filesystems.disks.$disk.endpoint"), PHP_URL_HOST));
+                $bucket = (string) config("filesystems.disks.$disk.bucket");
+                if (!$endpoint || !$bucket) continue;
+                if ($host === "$bucket.$endpoint") $key = $path;
+                if ($host === $endpoint && str_starts_with($path, "$bucket/")) $key = substr($path, strlen($bucket) + 1);
+                if ($key !== null) {
+                    abort_unless($this->authenticImageReference($source, $query, $disk), 403);
+                    break;
+                }
+            }
+        } elseif (isset($query['signature'], $query['key']) && $host === parse_url(config('app.url'), PHP_URL_HOST)
+            && str_ends_with($path, 'signed-download')) {
+            abort_unless(\Illuminate\Support\Facades\URL::hasCorrectSignature(Request::create($source)), 403);
+            $key = $query['key'];
+        }
+        abort_unless(is_string($key) && !str_contains($key, '..') &&
+            preg_match('~^(?:designer/(?:canvas-images|processed|psd-assets|photos|backgrounds|elements|frames|shapes|removed-backgrounds)|templates|images)/[^\x00-\x1f\\\\]+$~D', $key), 403);
+        $disk = $storage->resolveReadableDisk(null, $key, !preg_match('~^(designer/(canvas-images|processed|psd-assets|removed-backgrounds)|images)/~', $key));
+        abort_unless($disk && $disk !== 'local', 404);
+        $mime = Storage::disk($disk)->mimeType($key);
+        abort_unless(is_string($mime) && str_starts_with($mime, 'image/'), 415);
+        $response = $storage->streamResponse($disk, $key, $mime, inline: true);
+        $response->headers->set('Cache-Control', 'private, no-store');
+        $response->headers->set('Content-Security-Policy', "sandbox; default-src 'none'; style-src 'unsafe-inline'");
+        return $response;
+    }
+
+    // The caller has current template permission. Verify the original GET
+    // signature at issue time so editable JSON cannot grant arbitrary reads.
+    private function authenticImageReference(string $source, array $query, string $disk): bool
+    {
+        $config = config("filesystems.disks.$disk");
+        $date = $query['X-Amz-Date'] ?? null;
+        $ttl = (int) ($query['X-Amz-Expires'] ?? 0);
+        if (!$config['key'] || !$config['secret'] || !is_string($date) || !preg_match('/^\d{8}T\d{6}Z$/D', $date)
+            || $ttl < 1 || $ttl > 604800 || !is_string($query['X-Amz-Signature'])) {
+            return false;
+        }
+        $start = strtotime($date);
+        if (!$start || $start > time() + 300) return false;
+        $uri = \GuzzleHttp\Psr7\Uri::withoutQueryValue(new \GuzzleHttp\Psr7\Uri($source), 'X-Amz-Signature');
+        $signed = (new \Aws\Signature\S3SignatureV4('s3', $config['region']))->presign(
+            new \GuzzleHttp\Psr7\Request('GET', $uri),
+            new \Aws\Credentials\Credentials($config['key'], $config['secret']),
+            $start + $ttl,
+            ['start_time' => $start]
+        );
+        parse_str($signed->getUri()->getQuery(), $verified);
+        return hash_equals($verified['X-Amz-Signature'], $query['X-Amz-Signature']);
+    }
+
     /**
      * Update an existing editable template.
      */

@@ -120,9 +120,16 @@ export function getProxiedImageUrl(url?: string | null): string {
   const formattedUrl = formatImageUrl(value);
   if (!formattedUrl) return '';
 
-  // Serve Cloudflare R2 / configured CORS CDN assets directly from edge CDN instead of proxying through PHP
-  if (isDirectCorsCdnUrl(formattedUrl)) {
-    return formattedUrl;
+  // A storage path invokes Laravel's disk lookup. An absolute URL instead
+  // sends Laravel back through the web server, which may only see local files.
+  try {
+    const parsed = new URL(formattedUrl);
+    if (parsed.origin === new URL(BACKEND_BASE_URL).origin &&
+        /^\/(?:api\/v1\/)?storage\//i.test(parsed.pathname) && !parsed.searchParams.has('signature')) {
+      return API_URL + '/designer/proxy-image?path=' + encodeURIComponent(parsed.pathname);
+    }
+  } catch {
+    // Keep the normal proxy fallback for relative API deployments.
   }
 
   return `${API_URL}/designer/proxy-image?url=${encodeURIComponent(formattedUrl)}`;
@@ -135,7 +142,9 @@ export function getProxiedImageUrl(url?: string | null): string {
  */
 export async function urlToSafeDataUrl(
   url: string,
-  timeoutMs: number = 10000
+  timeoutMs: number = 10000,
+  strict = false,
+  adminTemplateId?: string
 ): Promise<string> {
   if (!url) return '';
   const trimmed = url.trim();
@@ -160,6 +169,10 @@ export async function urlToSafeDataUrl(
     }
   };
 
+  const signed = /[?&](X-Amz-Signature|signature)=/i.test(trimmed);
+  const recoveryUrl = adminTemplateId && signed
+    ? API_URL + '/admin/templates/' + encodeURIComponent(adminTemplateId) + '/recover-image' : '';
+  if (recoveryUrl) addCandidate(recoveryUrl);
   if (trimmed.startsWith('blob:')) {
     addCandidate(trimmed);
   } else if (isProxyUrl(trimmed)) {
@@ -167,7 +180,9 @@ export async function urlToSafeDataUrl(
   } else {
     const formatted = formatImageUrl(trimmed);
 
-    if (isDirectCorsCdnUrl(formatted)) {
+    if (signed && recoveryUrl) {
+      addCandidate(formatted);
+    } else if (isDirectCorsCdnUrl(formatted)) {
       // Load verified CORS-enabled R2 CDN images directly first, falling back to PHP proxy if needed
       addCandidate(formatted);
       addCandidate(getProxiedImageUrl(formatted));
@@ -189,15 +204,25 @@ export async function urlToSafeDataUrl(
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
+      const recovery = fetchUrl === recoveryUrl;
+      const token = recovery ? (await import('./storageHelper')).getAuthToken() : null;
       const res = await fetch(fetchUrl, {
         mode: 'cors',
-        credentials: 'omit',
+        credentials: recovery ? 'include' : 'omit',
+        ...(recovery ? {
+          method: 'POST',
+          redirect: 'error' as const,
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json',
+            ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+          body: JSON.stringify({ source: trimmed }),
+        } : {}),
         signal: controller.signal,
       });
 
       if (!res.ok) continue;
 
       const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      if (strict && /text\/html|application\/json/.test(contentType)) continue;
       const responseLooksLikeSvg =
         isSvgFile ||
         contentType.includes('image/svg+xml');
@@ -227,6 +252,11 @@ export async function urlToSafeDataUrl(
         reader.readAsDataURL(blob);
       });
 
+      if (strict) {
+        const probe = new Image();
+        probe.src = dataUrl;
+        await probe.decode();
+      }
       if (dataUrl.startsWith('data:')) {
         return dataUrl;
       }
@@ -237,6 +267,7 @@ export async function urlToSafeDataUrl(
     }
   }
 
+  if (strict) throw new Error('Image unavailable, expired or invalid.');
   if (isSvgFile) {
     return (
       candidateUrls.find((candidate) => !isProxyUrl(candidate)) ||

@@ -1,3 +1,4 @@
+import { loadVerified } from '../canvas/templateRestore';
 import {
   Canvas,
   FabricImage,
@@ -977,7 +978,7 @@ export async function transformCanvasJsonWithResize(
       ? structuredClone(canvasJson || { version: '6.0.0', objects: [], background: '#ffffff' })
       : JSON.parse(JSON.stringify(canvasJson || { version: '6.0.0', objects: [], background: '#ffffff' }));
 
-    await staticCanvas.loadFromJSON(safeInput);
+    await loadVerified(staticCanvas, safeInput);
     const analysis = resizeFabricCanvasObjects(staticCanvas, oldDims, newDims, mode);
     staticCanvas.setDimensions({ width: newTotalW, height: newTotalH });
     await options?.onResized?.(staticCanvas);

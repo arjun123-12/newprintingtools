@@ -1,3 +1,4 @@
+import { commitPage, normalizePage, stagePage } from './templateRestore';
 import {
   Canvas,
   Rect,
@@ -515,6 +516,14 @@ export interface DocumentHistorySnapshot {
 
 export class CanvasManager {
   private canvas: Canvas | null = null;
+  private restoreSequence = 0;
+  public cancelTemplateRestore() {
+    this.restoreSequence++;
+    this.templateRestoring = false;
+  }
+  public adminTemplateId?: string;
+  public templateRestoreFailed = false;
+  public templateRestoring = false;
   private dimensions: CanvasDimensions;
   private guides: CanvasGuides;
   private snapping: CanvasSnapping;
@@ -997,7 +1006,7 @@ export class CanvasManager {
       showBleed: true,
     });
 
-    if (backgroundColor && this.canvas) {
+    if (backgroundColor && this.canvas && !config.restoringTemplate) {
       this.setBackgroundColor(backgroundColor);
     }
 
@@ -3189,52 +3198,40 @@ export class CanvasManager {
   // --- Templates Engine ---
 
   public async prepareBackendTemplateJson(rawJson: any): Promise<any> {
-    let baseJson = rawJson;
-    if (Array.isArray(rawJson) && rawJson.length > 0) {
-      const firstItem = rawJson[0];
-      if (firstItem && typeof firstItem === 'object' && ('objects' in firstItem || 'version' in firstItem)) {
-        baseJson = firstItem;
-      }
-    }
-
-    const json = JSON.parse(
-      JSON.stringify(
-        Array.isArray(baseJson)
-          ? {
-            version: '6.0.0',
-            objects: baseJson,
-          }
-          : baseJson
-      )
-    );
+    const json = JSON.parse(JSON.stringify(normalizePage(rawJson)));
+    const assets = new Map<string, Promise<string>>();
+    const resolve = (source: string) => {
+      if (!assets.has(source)) assets.set(source, urlToSafeDataUrl(source, 10000, true, this.adminTemplateId));
+      return assets.get(source)!;
+    };
 
     const prepareNode = async (node: any): Promise<void> => {
       if (!node || typeof node !== 'object') return;
 
       const rawType = String(node.type || '').toLowerCase();
-      const isImageObj =
-        rawType === 'image' ||
-        rawType === 'fabricimage' ||
-        typeof node.src === 'string' ||
-        typeof node.url === 'string';
-
-      if (isImageObj) {
-        const rawSrc = node.src || node.url || node.originalSrc;
-        if (typeof rawSrc === 'string' && rawSrc.trim()) {
-          node.originalSrc = rawSrc;
-          node.src = await urlToSafeDataUrl(rawSrc);
-          node.crossOrigin = 'anonymous';
+      if (rawType === 'image' || rawType === 'fabricimage') {
+        const sources = [...new Set<string>([node.src, node.sourceUrl, node.url, node.originalSrc]
+          .filter(value => typeof value === 'string' && value.trim()))];
+        if (rawType === 'fabricimage') node.type = 'Image';
+        let loaded = false;
+        for (const source of sources) {
+          try {
+            node.src = await resolve(source);
+            node.originalSrc ||= source;
+            node.crossOrigin = 'anonymous';
+            loaded = true;
+            break;
+          } catch { /* Try the next saved reference for this image. */ }
         }
+        if (!loaded) throw new Error('A template image is unavailable or access has expired.');
       }
-
-      // Check pattern fills or strokes with image sources
-      if (node.fill && typeof node.fill === 'object' && typeof node.fill.source === 'string') {
-        node.fill.source = await urlToSafeDataUrl(node.fill.source);
+      for (const paint of [node.fill, node.stroke, node.background, node.overlay]) {
+        if (typeof paint?.source === 'string') paint.source = await resolve(paint.source);
       }
-      if (node.stroke && typeof node.stroke === 'object' && typeof node.stroke.source === 'string') {
-        node.stroke.source = await urlToSafeDataUrl(node.stroke.source);
+      if (node._objects && !node.objects) {
+        node.objects = node._objects;
+        delete node._objects;
       }
-
       if (Array.isArray(node.objects)) {
         await Promise.all(node.objects.map(prepareNode));
       }
@@ -3247,20 +3244,8 @@ export class CanvasManager {
         await prepareNode(node.clipPath);
       }
 
-      if (node.backgroundImage) {
-        if (typeof node.backgroundImage === 'string') {
-          node.backgroundImage = await urlToSafeDataUrl(node.backgroundImage);
-        } else {
-          await prepareNode(node.backgroundImage);
-        }
-      }
-
-      if (node.overlayImage) {
-        if (typeof node.overlayImage === 'string') {
-          node.overlayImage = await urlToSafeDataUrl(node.overlayImage);
-        } else {
-          await prepareNode(node.overlayImage);
-        }
+      for (const image of [node.backgroundImage, node.overlayImage]) {
+        if (image) await prepareNode(image);
       }
     };
 
@@ -3270,8 +3255,27 @@ export class CanvasManager {
   }
 
   public async loadTemplate(template: DesignerTemplate | any, pageSwitch = false): Promise<void> {
-    if (!this.canvas) return;
+    if (!this.canvas) throw new Error('Canvas unavailable.');
 
+    const sequence = ++this.restoreSequence;
+    this.templateRestoring = true;
+    try {
+      await this.restoreTemplate(template, pageSwitch, sequence);
+    } catch (error) {
+      if (sequence === this.restoreSequence) this.templateRestoreFailed = true;
+      throw error;
+    } finally {
+      if (sequence === this.restoreSequence) this.templateRestoring = false;
+    }
+  }
+
+  public async validateTemplatePage(raw: unknown): Promise<void> {
+    const stage = await stagePage(await this.prepareBackendTemplateJson(raw));
+    await stage.dispose();
+  }
+
+  private async restoreTemplate(template: any, pageSwitch: boolean, sequence: number): Promise<void> {
+    if (!this.canvas) throw new Error('Canvas unavailable.');
     // If template includes an artwork configuration, dynamically initialize canvas to match
     if (template && (template.artwork_config || template.widthMm || template.heightMm)) {
       const config = template.artwork_config || {
@@ -3280,7 +3284,7 @@ export class CanvasManager {
         unit: 'mm',
         backgroundColor: template.backgroundColor,
       };
-      this.initializeArtwork(config);
+      this.initializeArtwork({ ...config, restoringTemplate: true });
     }
 
     const clearArtwork = () => {
@@ -3290,7 +3294,7 @@ export class CanvasManager {
       });
       if (template.backgroundColor) this.setBackgroundColor(template.backgroundColor);
     };
-    if (!pageSwitch) clearArtwork();
+
 
     const canvasW = this.dimensions.widthPx;
     const canvasH = this.dimensions.heightPx;
@@ -3302,60 +3306,48 @@ export class CanvasManager {
       (template as any).template_data ??
       ((template as any).objects ? template : null);
 
-    if (rawCanvasJson) {
+    if (rawCanvasJson != null) {
+      const canvas = this.canvas;
+      const json = normalizePage(rawCanvasJson, template.backgroundColor);
+      const stage = await stagePage(await this.prepareBackendTemplateJson(json));
       try {
-        const json =
-          typeof rawCanvasJson === 'string'
-            ? JSON.parse(rawCanvasJson)
-            : rawCanvasJson;
-
-        if (json && (json.objects || Array.isArray(json))) {
-          const exportSafeJson =
-            await this.prepareBackendTemplateJson(json);
-
-          const canvas = this.canvas;
-          if (!canvas) return;
-
-          if (pageSwitch && exportSafeJson.background == null && template.backgroundColor) {
-            exportSafeJson.background = template.backgroundColor;
-          }
-          const renderOnAddRemove = canvas.renderOnAddRemove;
-          try {
-            // Fabric builds the next page before committing it to the live canvas.
-            await canvas.loadFromJSON(exportSafeJson);
-          } finally {
-            canvas.renderOnAddRemove = renderOnAddRemove;
-          }
-          if (pageSwitch && typeof canvas.backgroundColor === 'string') {
-            this.backgroundSettings = { type: 'color', color: canvas.backgroundColor };
-            this.notifyBackground();
-          }
-
-          // Guarantee that canvas dimensions, bleed margins, and boundary lines are strictly initialized
-          this.setDimensions(this.dimensions);
-          this.canvas.setZoom(this.zoom);
-          this.applyEditorViewportTransform(this.zoom);
-          this.guides.updateDimensions(this.dimensions);
-          this.syncArtworkBoundaryLines();
-          this.canvas.calcOffset();
-          this.canvas.forEachObject((obj) => {
-            obj.setCoords();
-          });
-          this.canvas.requestRenderAll();
-          if (!pageSwitch) await this.waitForAllImagesToLoad();
-          this.syncAllVisualEffects();
-          this.centerViewport();
-
-          this.finishTemplateLoading();
-          return;
-        }
-      } catch (jsonErr) {
-        if (pageSwitch) throw jsonErr;
-        console.warn('Failed to load raw canvas_json, proceeding with objects parsing:', jsonErr);
+        if (canvas !== this.canvas || sequence !== this.restoreSequence) throw new Error('Template load superseded.');
+        commitPage(canvas, stage);
+      } finally {
+        await stage.dispose();
       }
+      if (canvas.backgroundImage instanceof FabricImage) {
+        const image = canvas.backgroundImage;
+        this.backgroundSettings = { type: 'image', image: {
+          url: image.getSrc(), fit: 'contain', scale: 1, offsetX: 0, offsetY: 0,
+          opacity: image.opacity, blur: 0,
+        } };
+        this.notifyBackground();
+      } else if (typeof canvas.backgroundColor === 'string') {
+        this.backgroundSettings = { type: 'color', color: canvas.backgroundColor };
+        this.notifyBackground();
+      }
+
+      // Guarantee that canvas dimensions, bleed margins, and boundary lines are strictly initialized
+      this.setDimensions(this.dimensions);
+      this.canvas.setZoom(this.zoom);
+      this.applyEditorViewportTransform(this.zoom);
+      this.guides.updateDimensions(this.dimensions);
+      this.syncArtworkBoundaryLines();
+      this.canvas.calcOffset();
+      this.canvas.forEachObject((obj) => {
+        obj.setCoords();
+      });
+      this.canvas.requestRenderAll();
+      if (!pageSwitch) await this.waitForAllImagesToLoad();
+      this.syncAllVisualEffects();
+      this.centerViewport();
+
+      this.finishTemplateLoading();
+      return;
     }
 
-    if (pageSwitch) clearArtwork();
+    clearArtwork();
     const objects = Array.isArray(template.objects) ? template.objects : [];
 
     for (const objDef of objects) {
@@ -11721,7 +11713,8 @@ export class CanvasManager {
           }
         }
 
-        await this.canvas.loadFromJSON(parsedState);
+        const stage = await stagePage(parsedState);
+        try { commitPage(this.canvas, stage); } finally { await stage.dispose(); }
         this.restoreFramesAfterLoad();
         this.syncAllVisualEffects();
         this.refreshCanvasInteractivity();
@@ -11764,7 +11757,8 @@ export class CanvasManager {
           }
         }
 
-        await this.canvas.loadFromJSON(parsedState);
+        const stage = await stagePage(parsedState);
+        try { commitPage(this.canvas, stage); } finally { await stage.dispose(); }
         this.restoreFramesAfterLoad();
         this.syncAllVisualEffects();
         this.refreshCanvasInteractivity();

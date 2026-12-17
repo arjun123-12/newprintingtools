@@ -74,6 +74,7 @@ export const ArtworkPreviewModal: React.FC<ArtworkPreviewModalProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const isRoundArtwork = (canvasManager?.getGuidesSettings().artworkShape ?? documentSettings.guides?.artworkShape) === 'circle';
   const [previewDataUrl, setPreviewDataUrl] = useState<string | null>(null);
+  const [failedPage, setFailedPage] = useState<number | null>(null);
   const [resolvedPageThumbs, setResolvedPageThumbs] = useState<Record<number, string>>({});
   const [viewMode, setViewMode] = useState<PreviewMode>('3d');
   const [showProductionGuides, setShowProductionGuides] = useState<boolean>(true);
@@ -116,10 +117,18 @@ export const ArtworkPreviewModal: React.FC<ArtworkPreviewModalProps> = ({
         const page = pages[idx];
         if (!page) continue;
 
-        if (page.canvasJson && (page.canvasJson.objects?.length > 0 || page.canvasJson.background)) {
-          const thumb = await renderCanvasJsonToPrintPreview(page.canvasJson, totalW, totalH, 1.5);
-          if (!cancelled && thumb) {
-            setResolvedPageThumbs((prev) => ({ ...prev, [idx]: thumb }));
+        if (idx === activePageIndex) continue; // Preview the current canvas directly.
+        if (page.canvasJson && canvasManager) {
+          try {
+            const safe = await canvasManager.prepareBackendTemplateJson(page.canvasJson);
+            const thumb = await renderCanvasJsonToPrintPreview(safe, totalW, totalH, 1.5);
+            if (!thumb) throw new Error('Incomplete page');
+            if (!cancelled) {
+              setResolvedPageThumbs((prev) => ({ ...prev, [idx]: thumb }));
+              setFailedPage(prev => prev === idx ? null : prev);
+            }
+          } catch {
+            if (!cancelled) setFailedPage(idx);
           }
         } else if (page.thumbnail && !cancelled) {
           setResolvedPageThumbs((prev) => (prev[idx] ? prev : { ...prev, [idx]: page.thumbnail! }));
@@ -130,7 +139,7 @@ export const ArtworkPreviewModal: React.FC<ArtworkPreviewModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, pages, dimensions, selectedPageIndex]);
+  }, [isOpen, pages, dimensions, selectedPageIndex, activePageIndex, canvasManager]);
 
   // Keep the clean active canvas preview synchronized at ultra-sharp print resolution
   useEffect(() => {
@@ -675,7 +684,9 @@ export const ArtworkPreviewModal: React.FC<ArtworkPreviewModalProps> = ({
         ref={containerRef}
         className="flex-1 min-h-0 overflow-hidden flex items-center justify-center bg-radial from-slate-900 via-slate-950 to-black relative"
       >
-        {loading ? (
+        {failedPage === selectedPageIndex && selectedPageIndex !== activePageIndex ? (
+          <p role="alert" className="p-6 text-red-600">Preview unavailable. A page image or layer could not be loaded.</p>
+        ) : loading ? (
           <div className="flex flex-col items-center gap-3 text-slate-400">
             <div className="w-9 h-9 border-3 border-purple-500 border-t-transparent rounded-full animate-spin" />
             <p className="text-xs font-medium">Generating crystal-clear presentation...</p>

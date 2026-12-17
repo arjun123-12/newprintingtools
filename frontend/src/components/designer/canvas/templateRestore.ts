@@ -1,0 +1,94 @@
+import { StaticCanvas } from 'fabric';
+
+type Json = Record<string, any>;
+
+export function normalizePage(raw: unknown, fallback?: string): Json {
+  let page = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  if (Array.isArray(page)) {
+    if (page.length > 1 && page[0]?.objects && !page[0]?.type) throw new Error('Expected one canvas page.');
+    page = page[0]?.objects && !page[0]?.type ? page[0] : { objects: page };
+  }
+  if (!page?.objects && Array.isArray(page?._objects)) page = { ...page, objects: page._objects };
+  if (!page || typeof page !== 'object' || (page.objects == null &&
+    !('background_color' in page || 'background' in page || 'backgroundColor' in page || 'backgroundImage' in page))) {
+    throw new Error('Missing template canvas data.');
+  }
+  if (page.objects != null && !Array.isArray(page.objects)) throw new Error('Invalid template layers.');
+  const json = { ...page, objects: page.objects ?? [],
+    background: page.background ?? page.backgroundColor ?? page.background_color ?? fallback ?? '#ffffff' };
+  delete json.backgroundColor;
+  delete json.background_color;
+  for (const field of ['backgroundImage', 'overlayImage']) {
+    if (typeof json[field] === 'string' && json[field]) json[field] = { type: 'Image', src: json[field] };
+    if (!json[field]?.type && json[field]?.src) json[field] = { ...json[field], type: 'Image' };
+  }
+  return json;
+}
+
+// Fabric 7 resolves loadFromJSON even when a nested image fails. Check the
+// entire tree before letting a single object reach the editable canvas.
+function verify(expected: Json, actual: any, path: string) {
+  if (!actual) throw new Error('Missing template object at ' + path);
+  if (/^(fabric)?image$/i.test(expected.type)) {
+    const element = actual.getElement?.();
+    if (!element || !(element.naturalWidth || element.width) || !actual.height) {
+      throw new Error('Unreadable image at ' + path);
+    }
+  }
+  if (expected.objects) {
+    const children = actual.getObjects?.();
+    if (children?.length !== expected.objects.length) throw new Error('Incomplete layers at ' + path);
+    expected.objects.forEach((child: Json, index: number) => verify(child, children[index], path + '/' + index));
+  }
+  for (const field of ['backgroundImage', 'overlayImage', 'clipPath']) {
+    if (expected[field]) verify(expected[field], actual[field], path + '/' + field);
+  }
+  for (const field of ['fill', 'stroke', 'background', 'overlay']) {
+    const value = expected[field];
+    const key = field === 'background' || field === 'overlay' ? field + 'Color' : field;
+    if (value && typeof value === 'object' && (!actual[key] || (value.source && !actual[key].source))) {
+      throw new Error('Missing paint at ' + path);
+    }
+  }
+}
+
+export async function loadVerified(canvas: StaticCanvas, raw: Json) {
+  const json = normalizePage(raw);
+  // Keep saved artwork separate from the receiving editor's viewport and methods.
+  const { objects, background, backgroundImage, overlay, overlayImage, clipPath } = json;
+  await canvas.loadFromJSON({ objects, background, backgroundImage, overlay, overlayImage, clipPath }, (_source, object, error) => {
+    if (error || !object) throw new Error('A template layer or image could not be loaded.');
+  });
+  verify(json, canvas, 'page');
+}
+
+export async function stagePage(json: Json) {
+  const stage = new StaticCanvas(undefined, { renderOnAddRemove: false, enableRetinaScaling: false });
+  try {
+    await loadVerified(stage, json);
+    return stage;
+  } catch (error) {
+    await stage.dispose();
+    throw error;
+  }
+}
+
+export function commitPage(canvas: StaticCanvas, stage: StaticCanvas) {
+  const render = canvas.renderOnAddRemove;
+  canvas.renderOnAddRemove = false;
+  try {
+    const objects = stage.remove(...stage.getObjects());
+    canvas.clear();
+    canvas.add(...objects);
+    for (const field of ['backgroundImage', 'overlayImage', 'clipPath'] as const) {
+      const obj = stage[field];
+      canvas.set(field, obj);
+      obj?.set('canvas', canvas);
+      stage.set(field, undefined);
+    }
+    canvas.backgroundColor = stage.backgroundColor;
+    canvas.overlayColor = stage.overlayColor;
+  } finally {
+    canvas.renderOnAddRemove = render;
+  }
+}
