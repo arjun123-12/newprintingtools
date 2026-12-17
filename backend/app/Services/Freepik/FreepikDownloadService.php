@@ -235,7 +235,7 @@ class FreepikDownloadService
             $temporaryUrl,
             'designer/removed-backgrounds',
             'png',
-            app(ObjectStorageService::class)->privateDisk()
+            app(ObjectStorageService::class)->publicDisk()
         );
 
         return [
@@ -334,7 +334,8 @@ class FreepikDownloadService
             . '.'
             . $extension;
 
-        if ($forcedExtension === 'png' && (@getimagesizefromstring($body)[2] ?? null) !== IMAGETYPE_PNG) {
+        $imageInfo = @getimagesizefromstring($body);
+        if ($forcedExtension === 'png' && (!is_array($imageInfo) || ($imageInfo[2] ?? null) !== IMAGETYPE_PNG)) {
             throw new RuntimeException('Invalid PNG returned by the image provider.', 502);
         }
         $disk = $diskName !== null && trim($diskName) !== ''

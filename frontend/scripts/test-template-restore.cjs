@@ -5,6 +5,19 @@ const ts = require('typescript');
 const { chromium } = require('@playwright/test');
 
 async function run() {
+  const utils = {};
+  const imageModule = fs.readFileSync('src/utils/imageUrl.ts', 'utf8');
+  const compiled = ts.transpile(imageModule, { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 });
+  const requests = [];
+  const unavailable = async url => { requests.push(url); return { ok: false }; };
+  new Function('exports', 'fetch', 'process', compiled)(utils, unavailable, { env: {} });
+  assert.equal(utils.normalizeEmbeddedImage('data:application/octet-stream;base64,/9j/AA=='), 'data:image/jpeg;base64,/9j/AA==');
+  assert.equal(utils.normalizeEmbeddedImage('data:binary/octet-stream;base64,iVBORw0KGgo='), 'data:image/png;base64,iVBORw0KGgo=');
+  assert.equal(utils.normalizeEmbeddedImage('data:application/octet-stream;base64,AA=='), 'data:application/octet-stream;base64,AA==');
+  const legacy = 'https://api.magnific.com/v1/ai/beta/images/download/0100f0c1-7f19-4ce7-a1cc-ead4b53e418a/high.png';
+  await assert.rejects(utils.urlToSafeDataUrl(legacy, 100, true));
+  assert.match(requests[0], /designer\/proxy-image\?url=/);
+  assert.equal(requests[1], legacy);
   const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL || 'chrome', headless: true });
   try {
     const page = await browser.newPage();

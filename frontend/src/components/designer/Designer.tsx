@@ -65,7 +65,7 @@ import {
 } from '@/services/designTemplateService';
 import { useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/services/api/client';
-import { formatImageUrl, isMagnificDownload, normalizeEmbeddedPng, urlToSafeDataUrl } from '@/utils/imageUrl';
+import { formatImageUrl, isMagnificDownload, normalizeEmbeddedImage, urlToSafeDataUrl } from '@/utils/imageUrl';
 import { AlertTriangle } from 'lucide-react';
 import {
   getAuthToken,
@@ -718,7 +718,7 @@ export default function Designer({
           }
         }
 
-        const existingOriginal = normalizeEmbeddedPng(anyObj.originalSrc || anyObj.get?.('originalSrc') || '');
+        const existingOriginal = normalizeEmbeddedImage(anyObj.originalSrc || anyObj.get?.('originalSrc') || '');
         const preserveOriginal =
           existingOriginal && !isEmbeddedImageSource(existingOriginal) && !isMagnificDownload(existingOriginal)
             ? existingOriginal
@@ -766,7 +766,7 @@ export default function Designer({
         : JSON.parse(JSON.stringify(sourceValue));
 
     const walk = async (value: any): Promise<any> => {
-      if (typeof value === 'string') value = normalizeEmbeddedPng(value);
+      if (typeof value === 'string') value = normalizeEmbeddedImage(value);
       if (isEmbeddedImageSource(value)) {
         return uploadEmbeddedImageSource(value);
       }
@@ -783,7 +783,7 @@ export default function Designer({
         // over a stale provider reference when the original bytes are identical.
         if (typeof value.src === 'string' && value.src === value.originalSrc &&
             isMagnificDownload(value.sourceUrl)) {
-          const png = normalizeEmbeddedPng(value.src);
+          const png = normalizeEmbeddedImage(value.src);
           if (png.startsWith('data:image/png;base64,iVBORw0KGgo')) {
             value.sourceUrl = await uploadEmbeddedImageSource(png);
           }

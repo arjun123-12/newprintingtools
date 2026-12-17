@@ -15,9 +15,10 @@ export function isMagnificDownload(value: unknown): boolean {
     /^https:\/\/api\.magnific\.com\/v1\/ai\/beta\/images\/download\/[a-f\d-]{36}\/(?:high|low|preview)\.png(?:\?.*)?$/i.test(value);
 }
 
-// Older Magnific downloads kept the binary response MIME despite containing a PNG.
-export function normalizeEmbeddedPng(value: string): string {
-  return value.replace(/^data:(?:application|binary)\/octet-stream;base64,(?=iVBORw0KGgo)/i, 'data:image/png;base64,');
+// Legacy assets sometimes retained the generic response MIME. Preserve the bytes.
+export function normalizeEmbeddedImage(value: string): string {
+  return value.replace(/^data:(?:application|binary)\/octet-stream;base64,(?=iVBORw0KGgo)/i, 'data:image/png;base64,')
+    .replace(/^data:(?:application|binary)\/octet-stream;base64,(?=\/9j\/)/i, 'data:image/jpeg;base64,');
 }
 
 function isDirectCorsCdnUrl(value: string): boolean {
@@ -169,7 +170,7 @@ export async function urlToSafeDataUrl(
   }
 
   if (trimmed.startsWith('data:')) {
-    return normalizeEmbeddedPng(trimmed);
+    return normalizeEmbeddedImage(trimmed);
   }
 
   const candidateUrls: string[] = [];
@@ -191,9 +192,9 @@ export async function urlToSafeDataUrl(
     const formatted = formatImageUrl(trimmed);
 
     if (isMagnificDownload(trimmed)) {
-      // These URLs can be accessible to the browser while the provider rejects VPS requests.
-      addCandidate(trimmed);
+      // Laravel checks the archived R2 PNG before trying the temporary URL.
       addCandidate(getProxiedImageUrl(trimmed));
+      addCandidate(trimmed);
     } else if (signed && recoveryUrl) {
       addCandidate(formatted);
     } else if (isDirectCorsCdnUrl(formatted)) {
