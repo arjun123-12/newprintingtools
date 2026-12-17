@@ -1,4 +1,4 @@
-import { MissingTemplateImage, commitPage, normalizePage, stagePage } from './templateRestore';
+import { MissingTemplateImage, missingImageMarker, commitPage, normalizePage, stagePage } from './templateRestore';
 import {
   Canvas,
   Rect,
@@ -536,6 +536,13 @@ export class CanvasManager {
     this.templateRestoring = false;
   }
   public adminTemplateId?: string;
+  public readonly missingImages = new Map<string, { image: MissingTemplateImage; marker: string }>();
+  public resetRepairedHistory() {
+    this.undoStack = [];
+    this.redoStack = [];
+    this.saveHistoryState();
+    this.notifyHistory();
+  }
   public templateRestoreFailed = false;
   public templateRestoring = false;
   private dimensions: CanvasDimensions;
@@ -3211,7 +3218,8 @@ export class CanvasManager {
 
   // --- Templates Engine ---
 
-  public async prepareBackendTemplateJson(rawJson: any): Promise<any> {
+  public async prepareBackendTemplateJson(rawJson: any, allowRepair = false): Promise<any> {
+    const templateId = this.adminTemplateId;
     const json = JSON.parse(JSON.stringify(normalizePage(rawJson)));
     const assets = new Map<string, Promise<string>>();
     const resolve = (source: string) => {
@@ -3246,7 +3254,17 @@ export class CanvasManager {
             break;
           } catch { /* Try the next saved reference for this image. */ }
         }
-        if (!loaded) throw new MissingTemplateImage(node, sources[0] || '');
+        if (!loaded) {
+          const image = new MissingTemplateImage(node, sources[0] || '');
+          if (!allowRepair || !templateId || templateId !== this.adminTemplateId || !image.source) throw image;
+          let entry = this.missingImages.get(image.source);
+          if (!entry) {
+            entry = { image, marker: missingImageMarker(image, this.missingImages.size) };
+            this.missingImages.set(image.source, entry);
+          }
+          node.src = entry.marker;
+          node.originalSrc = image.source;
+        }
       }
       for (const paint of [node.fill, node.stroke, node.background, node.overlay]) {
         if (typeof paint?.source === 'string') paint.source = await resolve(paint.source);
@@ -3282,7 +3300,7 @@ export class CanvasManager {
   }
 
   public async validateTemplatePage(raw: unknown): Promise<void> {
-    const stage = await stagePage(await this.prepareBackendTemplateJson(raw));
+    const stage = await stagePage(await this.prepareBackendTemplateJson(raw, true));
     await stage.dispose();
   }
 
@@ -3321,7 +3339,7 @@ export class CanvasManager {
     if (rawCanvasJson != null) {
       const canvas = this.canvas;
       const json = normalizePage(rawCanvasJson, template.backgroundColor);
-      const stage = await stagePage(await this.prepareBackendTemplateJson(json));
+      const stage = await stagePage(await this.prepareBackendTemplateJson(json, !!template.allowImageRepair));
       try {
         if (canvas !== this.canvas || sequence !== this.restoreSequence) throw new Error('Template load superseded.');
         commitPage(canvas, stage);

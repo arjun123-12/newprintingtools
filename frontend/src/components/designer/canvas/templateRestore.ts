@@ -18,6 +18,18 @@ export class MissingTemplateImage extends Error {
   }
 }
 
+// Keep a missing layer's geometry intact for Studio editing. This source is
+// temporary and must never be uploaded as customer artwork.
+export function missingImageMarker(image: MissingTemplateImage, index: number) {
+  const w = Math.min(4096, Math.max(1, Math.round(image.width || 512)));
+  const h = Math.min(4096, Math.max(1, Math.round(image.height || 512)));
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" id="missing-${index}" width="${w}" height="${h}" viewBox="0 0 100 100" preserveAspectRatio="none">
+    <rect x="1" y="1" width="98" height="98" rx="4" fill="#fff7ed" fill-opacity=".6" stroke="#b45309" stroke-dasharray="4 3"/>
+    <path d="M35 63l11-13 8 8 5-6 6 8M35 37h30v26H35z" fill="none" stroke="#b45309" stroke-width="2"/>
+  </svg>`;
+  return 'data:image/svg+xml;base64,' + btoa(svg);
+}
+
 // Work on a copy. The response stays unchanged until the reviewer explicitly saves.
 export function relinkPage(page: Json, replacements: Map<string, string>) {
   if (!replacements.size) return page;

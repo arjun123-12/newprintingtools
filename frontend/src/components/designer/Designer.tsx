@@ -426,7 +426,7 @@ export default function Designer({
   activePageIndexRef.current = activePageIndex;
   const designTemplateIdRef = useRef<string | null>(null);
   const repair = useRef({ id: '', sources: new Map<string, string>() });
-  const [repairAttempt, setRepairAttempt] = useState(0);
+  const [linkingImage, setLinkingImage] = useState(false);
   const [repairError, setRepairError] = useState('');
   const [reviewRepair, setReviewRepair] = useState(false);
   const readyTemplateIdRef = useRef<string | null>(null);
@@ -1110,6 +1110,7 @@ export default function Designer({
 
       await manager.loadTemplate({
         canvas_json: nextPage.canvasJson,
+        allowImageRepair: manager.missingImages.size > 0,
         backgroundColor: documentSettingsRef.current.backgroundColor,
       }, true);
 
@@ -1309,6 +1310,7 @@ export default function Designer({
       (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('mode') === 'admin-template');
     const sequence = loadSequenceRef.current;
     const assertRestored = () => {
+      if (canvasManager.missingImages.size) throw new Error('Link missing images before saving.');
       if (isAdminTemplateMode && (!adminTemplateReadyRef.current || readyTemplateIdRef.current !== activeTemplateId ||
           sequence !== loadSequenceRef.current || canvasManager.templateRestoreFailed || canvasManager.templateRestoring ||
           switchingPageRef.current || applyingTemplateRef.current)) {
@@ -1673,7 +1675,7 @@ export default function Designer({
    */
   const scheduleAutosave = useCallback(() => {
     const manager = canvasManagerRef.current;
-    if (manager?.adminTemplateId && (repair.current.sources.size || !adminTemplateReadyRef.current || manager.templateRestoring ||
+    if (manager?.adminTemplateId && (manager.missingImages.size || repair.current.sources.size || !adminTemplateReadyRef.current || manager.templateRestoring ||
         manager.templateRestoreFailed || switchingPageRef.current || applyingTemplateRef.current)) return;
     setSaveStatus('unsaved');
     setSaveError(null);
@@ -1774,6 +1776,7 @@ export default function Designer({
     adminTemplateReadyRef.current = false;
     canvasManager.adminTemplateId = mode === 'admin-template' ? activeTmplId : undefined;
     canvasManager.templateRestoreFailed = false;
+    canvasManager.missingImages.clear();
     saveQueuedRef.current = false;
     if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
     autosaveTimerRef.current = null;
@@ -1970,6 +1973,7 @@ export default function Designer({
           const firstPage = extracted.pages[0];
           if (firstPage) {
             const front = canvasManager.loadTemplate({
+              allowImageRepair: mode === 'admin-template',
               id: String(t.id),
               title: t.name,
               category: t.category || 'Corporate',
@@ -1994,7 +1998,7 @@ export default function Designer({
             if (!isMounted || currentSequence !== loadSequenceRef.current) return;
             loadedTemplateKeyRef.current = { key: loadKey, manager: canvasManager };
             readyTemplateIdRef.current = activeTmplId;
-            setOpeningTemplate({ id: activeTmplId, ready: true });
+            setOpeningTemplate({ id: activeTmplId, ready: true, missing: canvasManager.missingImages.values().next().value?.image });
           }
           if (isMounted && firstPage && p?.id && !isAdminMode) {
             setPrintTemplate({
@@ -2038,7 +2042,7 @@ export default function Designer({
       releaseImages();
       canvasManager.cancelTemplateRestore();
     };
-  }, [templateId, canvasManager, mode, productId, artworkIdProp, loadStudioTemplate, repairAttempt]);
+  }, [templateId, canvasManager, mode, productId, artworkIdProp, loadStudioTemplate]);
 
   // Load artwork from DB if artworkIdProp is provided
   useEffect(() => {
@@ -2633,6 +2637,7 @@ export default function Designer({
 
   // Export handlers
   const handleExportPdf = useCallback(async () => {
+    if (canvasManagerRef.current?.missingImages.size) return alert('Link missing images before exporting.');
     const manager = canvasManagerRef.current;
     if (!manager) return;
     const canvas = manager.getCanvas();
@@ -2775,6 +2780,7 @@ export default function Designer({
   }, [documentSettings]);
 
   const handleExportPng = useCallback(async () => {
+    if (canvasManagerRef.current?.missingImages.size) return alert('Link missing images before exporting.');
     if (!canvasManagerRef.current) return;
     try {
       const { exportHighResolutionImage } = await import('./services/exportService');
@@ -2791,6 +2797,7 @@ export default function Designer({
   }, [documentSettings]);
 
   const handleExportJpg = useCallback(async () => {
+    if (canvasManagerRef.current?.missingImages.size) return alert('Link missing images before exporting.');
     if (!canvasManagerRef.current) return;
     try {
       const { exportHighResolutionImage } = await import('./services/exportService');
@@ -2807,6 +2814,7 @@ export default function Designer({
   }, [documentSettings]);
 
   const handleExportPsd = useCallback(async () => {
+    if (canvasManagerRef.current?.missingImages.size) return alert('Link missing images before exporting.');
     if (!canvasManagerRef.current) return;
     try {
       const { exportLayeredPsd } = await import('./services/psdExportService');
@@ -3020,7 +3028,10 @@ export default function Designer({
   const openingSavedArtwork = Boolean(artworkIdProp && (openingArtwork?.id !== artworkIdProp || !openingArtwork?.ready));
   const missing = openingTemplate?.id === templateId ? openingTemplate?.missing : undefined;
   const selectReplacement = async (file: File) => {
-    if (!missing || !templateId || !missing.source) return;
+    if (!missing || !templateId || !missing.source || !canvasManager || linkingImage) return;
+    const entry = canvasManager.missingImages.get(missing.source);
+    if (!entry) return;
+    setLinkingImage(true);
     const sequence = loadSequenceRef.current;
     setRepairError('');
     try {
@@ -3039,10 +3050,32 @@ export default function Designer({
       if (missing.width && missing.height && (image.naturalWidth !== missing.width || image.naturalHeight !== missing.height)) {
         throw new Error('Choose an image sized ' + missing.width + ' × ' + missing.height + ' px to preserve the layout.');
       }
+      // Relink the current editor snapshot, retaining any edits made while
+      // the original file was missing. Never reload a stale server snapshot.
+      const current = await getCurrentPagesState(false);
+      const replacements = new Map([[missing.source, data], [entry.marker, data]]);
+      const linked = current.map(page => ({ ...page, canvasJson: relinkPage(page.canvasJson, replacements), thumbnail: null }));
+      if (sequence !== loadSequenceRef.current) return;
+      await canvasManager.loadTemplate({
+        canvas_json: linked[activePageIndexRef.current].canvasJson,
+        backgroundColor: documentSettingsRef.current.backgroundColor,
+        allowImageRepair: true,
+      }, true);
+      if (sequence !== loadSequenceRef.current) return;
+      pagesRef.current = linked;
+      setPages(linked);
+      canvasManager.missingImages.delete(missing.source);
+      canvasManager.resetRepairedHistory();
       repair.current.sources.set(missing.source, data);
-      setRepairAttempt(value => value + 1);
+      const next = canvasManager.missingImages.values().next().value?.image;
+      setOpeningTemplate({ id: templateId, ready: true, missing: next });
+      setReviewRepair(!next);
+      setSaveError(null);
+      setSaveStatus('unsaved');
     } catch (error) {
       setRepairError(error instanceof Error ? error.message : 'Cannot read this image.');
+    } finally {
+      setLinkingImage(false);
     }
   };
   const openingFailed = openingSavedArtwork
@@ -3195,7 +3228,19 @@ export default function Designer({
               <span className="rounded-full bg-slate-900/90 px-3 py-1.5 text-xs text-white">Checking remaining pages…</span>
             </div>
           )}
-          {reviewRepair && !openingDesignTemplate && (
+          {missing && !openingDesignTemplate && mode === 'admin-template' && (
+            <div role="status" className="absolute bottom-2 left-1/2 z-50 flex max-w-[96%] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-lg border border-amber-200 bg-white px-3 py-1.5 text-xs shadow-sm">
+              <span className="text-amber-900" title={missing.message}>Missing image · Save paused</span>
+              <label className="cursor-pointer font-semibold text-violet-700 hover:underline focus-within:ring">
+                {linkingImage ? 'Linking…' : 'Link image'}
+                <input type="file" className="sr-only" disabled={linkingImage} accept={isMagnificDownload(missing.source) ? 'image/png' : 'image/png,image/jpeg,image/webp'}
+                  onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void selectReplacement(file); }} />
+              </label>
+              {repairError && <span className="text-red-700">{repairError}</span>}
+            </div>
+          )}
+          {linkingImage && <div className="absolute inset-0 z-40 cursor-wait" />}
+          {reviewRepair && !openingDesignTemplate && !missing && (
             <p role="status" className="absolute left-1/2 top-3 z-50 -translate-x-1/2 rounded-lg bg-amber-50 px-3 py-2 text-center text-xs text-amber-900">
               Review the linked images. Autosave is paused until you choose Save.
             </p>
@@ -3207,23 +3252,8 @@ export default function Designer({
               )}
               {openingFailed ? (
                 <div role="alert" className="text-center text-sm text-slate-700">
-                  {mode === 'admin-template' && missing ? (
-                    <div className="space-y-1">
-                      <p className="font-semibold">{openingThumbnail ? 'Saved preview · ' : ''}Image unavailable</p>
-                      <p>{missing.message}{missing.assetId && ' · Asset #' + missing.assetId}</p>
-                      <p>Saving is blocked. Link the original image to restore all matching layers.</p>
-                      {missing.source && <label className="mt-2 inline-block cursor-pointer rounded-lg bg-violet-700 px-3 py-2 text-white focus-within:ring">
-                        Link original {isMagnificDownload(missing.source) ? 'PNG' : 'image'}
-                        {!!missing.width && !!missing.height && ' · ' + missing.width + ' × ' + missing.height + ' px'}
-                        <input type="file" className="sr-only" accept={isMagnificDownload(missing.source) ? 'image/png' : 'image/png,image/jpeg,image/webp'}
-                          onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void selectReplacement(file); }} />
-                      </label>}
-                      {repairError && <p className="text-red-700">{repairError}</p>}
-                    </div>
-                  ) : <>
                   <p>{openingSavedArtwork ? 'This saved artwork could not be opened.' : 'This template could not be opened.'}</p>
                   {mode === 'admin-template' && <p>Check missing images, layer data or access permissions. Saving is blocked to protect the original.</p>}
-                  </>}
                   <button type="button" onClick={() => window.location.reload()} className="mt-2 font-semibold text-violet-700 underline">Try again</button>
                 </div>
               ) : (
