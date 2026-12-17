@@ -17,10 +17,18 @@ class TemplateRestoreTest extends TestCase
 {
     use DatabaseTransactions;
 
-    public function test_new_background_removal_returns_stored_png_instead_of_temporary_download(): void
+    public static function storageModes(): array
     {
-        config(['filesystems.r2_options.enabled' => false, 'services.magnific.api_key' => 'fixture',
+        return [[false], [true]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('storageModes')]
+    public function test_new_background_removal_returns_stored_png_instead_of_temporary_download(bool $r2): void
+    {
+        config(['filesystems.r2_options.enabled' => $r2, 'services.magnific.api_key' => 'fixture',
             'services.magnific.api_url' => 'https://api.magnific.com/v1']);
+        Storage::persistentFake('r2_private');
+        Storage::persistentFake('r2_public');
         Storage::persistentFake('public');
         Storage::persistentFake('local');
         $temporary = 'https://api.magnific.com/v1/ai/beta/images/download/' . Str::uuid() . '/high.png';
@@ -32,8 +40,22 @@ class TemplateRestoreTest extends TestCase
         ]);
         $response = $this->postJson('/api/v1/freepik/remove-background', ['image_url' => 'https://example.com/photo.jpg'])->assertOk();
         $path = parse_url($response->json('data.file_url'), PHP_URL_PATH);
+        Storage::disk($r2 ? 'r2_private' : 'public')->assertExists('designer/removed-backgrounds/' . basename($path));
         $this->assertStringStartsWith('/api/v1/designer/removed-backgrounds/', $path);
         $this->assertSame($bytes, $this->get($path)->assertOk()->streamedContent());
+    }
+
+    public function test_legacy_url_reads_a_recovered_private_r2_copy_without_provider_access(): void
+    {
+        config(['filesystems.r2_options.enabled' => true]);
+        $disk = Storage::persistentFake('r2_private');
+        $id = Str::uuid();
+        $bytes = file_get_contents(resource_path('template-assets/magnific/73352e9d-f2b6-48b1-888b-e45a2de0b9d5.png'));
+        $disk->put("designer/removed-backgrounds/magnific-$id.png", $bytes);
+        Http::preventStrayRequests();
+        $url = "https://api.magnific.com/v1/ai/beta/images/download/$id/high.png";
+        $response = $this->get('/api/v1/designer/proxy-image?url=' . rawurlencode($url))->assertOk();
+        $this->assertSame($bytes, $response->streamedContent());
     }
 
     public function test_recovered_magnific_layers_serve_exact_png_when_origin_rejects_vps(): void
@@ -85,6 +107,10 @@ class TemplateRestoreTest extends TestCase
                 'print_sides' => 'both'])->assertCreated()->json('data.id');
             Sanctum::actingAs($admin);
             $this->putJson("/api/v1/admin/design-templates/$id", ['name' => 'Review'])->assertOk();
+            $temporary = 'https://api.magnific.com/v1/ai/beta/images/download/' . Str::uuid() . '/high.png';
+            $this->putJson("/api/v1/admin/design-templates/$id", [
+                'back_canvas_json' => ['objects' => [['type' => 'Image', 'src' => $temporary]]],
+            ])->assertUnprocessable()->assertJsonValidationErrors('canvas_json');
             $this->getJson("/api/v1/admin/templates/$id")->assertOk()->assertJsonPath('data.canvas_json', $front)
                 ->assertJsonPath('data.back_canvas_json', $back)->assertJsonPath('data.document_settings.width', 148);
             $front['objects'][0]['text'] = 'Edited';

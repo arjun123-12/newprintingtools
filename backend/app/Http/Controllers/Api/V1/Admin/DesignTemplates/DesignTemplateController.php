@@ -687,6 +687,16 @@ class DesignTemplateController extends Controller
             ]);
         }
 
+        array_walk_recursive($canvasJson, static function ($value, $key) {
+            if (is_string($value) && in_array($key, ['src', 'source', 'originalSrc', 'sourceUrl',
+                'processedUrl', 'url', 'backgroundImage', 'overlayImage'], true)
+                && preg_match('~https://api\.magnific\.com/v1/ai/beta/images/download/~i', rawurldecode($value))) {
+                throw ValidationException::withMessages([
+                    'canvas_json' => ['Upload the temporary Magnific image before saving this template.'],
+                ]);
+            }
+        });
+
         if (
             str_contains(
                 $encoded,

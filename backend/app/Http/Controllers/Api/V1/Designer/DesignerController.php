@@ -415,6 +415,11 @@ class DesignerController extends Controller
         // Public template exports that only retained a temporary provider URL.
         // Match the entire URL and asset ID. Never substitute another image.
         if (preg_match('~^https://api\.magnific\.com/v1/ai/beta/images/download/([a-f0-9-]{36})/high\.png$~D', $target, $match)) {
+            $storage = app(ObjectStorageService::class);
+            $key = 'designer/removed-backgrounds/magnific-' . $match[1] . '.png';
+            if ($disk = $storage->resolveReadableDisk(null, $key, false)) {
+                return $storage->streamResponse($disk, $key, 'image/png', inline: true, cors: true);
+            }
             $copy = resource_path('template-assets/magnific/' . $match[1] . '.png');
             if (is_file($copy)) {
                 return response()->file($copy, [

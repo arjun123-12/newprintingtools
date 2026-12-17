@@ -2,6 +2,7 @@
 
 namespace App\Services\Freepik;
 
+use App\Services\Storage\ObjectStorageService;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -234,7 +235,7 @@ class FreepikDownloadService
             $temporaryUrl,
             'designer/removed-backgrounds',
             'png',
-            'public'
+            app(ObjectStorageService::class)->privateDisk()
         );
 
         return [
@@ -333,13 +334,12 @@ class FreepikDownloadService
             . '.'
             . $extension;
 
-        // Background-removal results must use the public disk because
-        // DesignerController::serveRemovedBackground() reads from that disk.
-        // Other Freepik downloads keep using the application's configured
-        // default disk unless a disk is explicitly supplied by the caller.
+        if ($forcedExtension === 'png' && (@getimagesizefromstring($body)[2] ?? null) !== IMAGETYPE_PNG) {
+            throw new RuntimeException('Invalid PNG returned by the image provider.', 502);
+        }
         $disk = $diskName !== null && trim($diskName) !== ''
             ? trim($diskName)
-            : (string) config('filesystems.default', 'public');
+            : app(ObjectStorageService::class)->publicDisk();
 
         if (!Storage::disk($disk)->put($path, $body)) {
             throw new RuntimeException(
@@ -360,18 +360,18 @@ class FreepikDownloadService
 
         $storedSize = Storage::disk($disk)->size($path);
 
-        if (!is_int($storedSize) || $storedSize <= 0) {
-            Storage::disk($disk)->delete($path);
-
+        if ($storedSize !== strlen($body)) {
             throw new RuntimeException(
-                'The stored image is empty.',
+                'The stored image size does not match the download.',
                 500
             );
         }
 
         return [
             'path' => $path,
-            'url' => Storage::disk($disk)->url($path),
+            'url' => $directory === 'designer/removed-backgrounds'
+                ? route('designer.removed-backgrounds.show', ['filename' => basename($path)])
+                : Storage::disk($disk)->url($path),
             'mime_type' => $mimeType,
             'extension' => $extension,
         ];
@@ -575,7 +575,7 @@ class FreepikDownloadService
             . Str::uuid()
             . '.'
             . $extension;
-        $disk = (string) config('filesystems.default', 'public');
+        $disk = app(ObjectStorageService::class)->publicDisk();
 
         if (!Storage::disk($disk)->put($path, $body)) {
             throw new RuntimeException(
