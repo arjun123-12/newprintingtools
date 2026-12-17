@@ -21,6 +21,7 @@ import {
   ResizeWarning,
   transformCanvasJsonWithResize,
 } from './utils/resizeEngine';
+import { MissingTemplateImage, relinkPage } from './canvas/templateRestore';
 import { CanvasManager, CUSTOM_CANVAS_PROPERTIES, DocumentHistorySnapshot } from './canvas/CanvasManager';
 import { DesignerToolbar } from './DesignerToolbar';
 import { DesignerSidebar } from './DesignerSidebar';
@@ -127,6 +128,7 @@ function extensionForImageMimeType(mimeType: string): string {
 }
 
 interface DesignerProps {
+  loadStudioTemplate?: ReturnType<typeof import('@/hooks/useStudioTemplate').useStudioTemplate>;
   productId?: string;
   templateId?: string;
   artworkId?: string | null;
@@ -319,6 +321,7 @@ function extractTemplatePages(
 }
 
 export default function Designer({
+  loadStudioTemplate,
   productId,
   templateId,
   artworkId: artworkIdProp,
@@ -422,6 +425,10 @@ export default function Designer({
   const activePageIndexRef = useRef<number>(activePageIndex);
   activePageIndexRef.current = activePageIndex;
   const designTemplateIdRef = useRef<string | null>(null);
+  const repair = useRef({ id: '', sources: new Map<string, string>() });
+  const [repairAttempt, setRepairAttempt] = useState(0);
+  const [repairError, setRepairError] = useState('');
+  const [reviewRepair, setReviewRepair] = useState(false);
   const readyTemplateIdRef = useRef<string | null>(null);
   const readyArtworkIdRef = useRef<string | null>(null);
   const loadedTemplateKeyRef = useRef<{ key: string; manager: CanvasManager } | null>(null);
@@ -1423,6 +1430,10 @@ export default function Designer({
       backCanvasJson,
       printSettings
     );
+    if (sequence === loadSequenceRef.current && repair.current.sources.size) {
+      repair.current.sources.clear();
+      setReviewRepair(false);
+    }
     if (publish) adminTemplateActiveRef.current = true;
   }, [canvasManager, templateId, productId, uploadBase64ImagesInCanvas, uploadBase64ImagesInPages, getCurrentPagesState, activePageIndex, printSides]);
 
@@ -1662,7 +1673,7 @@ export default function Designer({
    */
   const scheduleAutosave = useCallback(() => {
     const manager = canvasManagerRef.current;
-    if (manager?.adminTemplateId && (!adminTemplateReadyRef.current || manager.templateRestoring ||
+    if (manager?.adminTemplateId && (repair.current.sources.size || !adminTemplateReadyRef.current || manager.templateRestoring ||
         manager.templateRestoreFailed || switchingPageRef.current || applyingTemplateRef.current)) return;
     setSaveStatus('unsaved');
     setSaveError(null);
@@ -1725,7 +1736,7 @@ export default function Designer({
   }, []);
 
   const queryClient = useQueryClient();
-  const [openingTemplate, setOpeningTemplate] = useState<{ id: string; thumbnail?: string; ready?: boolean; failed?: boolean } | null>(null);
+  const [openingTemplate, setOpeningTemplate] = useState<{ id: string; thumbnail?: string; missing?: MissingTemplateImage; checking?: boolean; ready?: boolean; failed?: boolean } | null>(null);
   const [openingArtwork, setOpeningArtwork] = useState<{ id: string; ready?: boolean; failed?: boolean } | null>(null);
   const [blankSavedFront, setBlankSavedFront] = useState<{ artworkId: string; templateId: string } | null>(null);
   const [templateSavedMsg, setTemplateSavedMsg] = useState<string | null>(null);
@@ -1745,6 +1756,11 @@ export default function Designer({
 
     const prodId = productId || productIdRef.current || 'default';
     const currentMode = mode || '';
+    if (repair.current.id !== activeTmplId) {
+      repair.current = { id: activeTmplId, sources: new Map() };
+      setReviewRepair(false);
+      setRepairError('');
+    }
     const loadKey = `${activeTmplId}:${prodId}:${currentMode}`;
 
     if (loadedTemplateKeyRef.current?.key === loadKey && loadedTemplateKeyRef.current.manager === canvasManager) {
@@ -1762,6 +1778,7 @@ export default function Designer({
     if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
     autosaveTimerRef.current = null;
     setOpeningTemplate({ id: activeTmplId });
+    const releaseImages = canvasManager.beginTemplateOpening();
 
     const fetchTemplate = async () => {
       try {
@@ -1774,40 +1791,47 @@ export default function Designer({
               new URLSearchParams(window.location.search).get('mode') || ''
             ));
 
-        let res: Response;
-        if (isAdminMode) {
-          res = await fetch(`${API_URL}/admin/templates/${activeTmplId}`, {
-            cache: "no-store",
-            headers: {
-              Accept: 'application/json',
-              ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
-            },
-          });
+        let result;
+        if (isAdminMode && loadStudioTemplate) {
+          const response = await loadStudioTemplate();
+          if (!response.ok) throw new Error('Template request failed.');
+          result = response.result;
         } else {
-          // Public customer endpoint
-          res = await fetch(
-            `${API_URL}/designer/templates/${prodId}/${activeTmplId}`,
-            {
+          let res: Response;
+          if (isAdminMode) {
+            res = await fetch(`${API_URL}/admin/templates/${activeTmplId}`, {
+              cache: "no-store",
               headers: {
                 Accept: 'application/json',
                 ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
               },
-            }
-          );
-
-          // If product template not found and user has auth token, fallback to admin template route
-          if (!res.ok && authToken) {
-            res = await fetch(`${API_URL}/admin/templates/${activeTmplId}`, {
-              headers: {
-                Accept: 'application/json',
-                Authorization: `Bearer ${authToken}`,
-              },
             });
+          } else {
+            // Public customer endpoint
+            res = await fetch(
+              `${API_URL}/designer/templates/${prodId}/${activeTmplId}`,
+              {
+                headers: {
+                  Accept: 'application/json',
+                  ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+                },
+              }
+            );
+
+            // If product template not found and user has auth token, fallback to admin template route
+            if (!res.ok && authToken) {
+              res = await fetch(`${API_URL}/admin/templates/${activeTmplId}`, {
+                headers: {
+                  Accept: 'application/json',
+                  Authorization: `Bearer ${authToken}`,
+                },
+              });
+            }
           }
+          if (!res.ok) throw new Error('Template request failed.');
+          result = await res.json();
         }
-        if (!res.ok) throw new Error('Template request failed.');
-        const result = await res.json();
-        if (!result.success || !result.data) throw new Error('Template is unavailable.');
+        if (!result?.success || !result.data) throw new Error('Template is unavailable.');
         if (result.success && result.data && isMounted) {
           if (currentSequence !== loadSequenceRef.current) return;
           designTemplateIdRef.current = String(result.data.id);
@@ -1825,7 +1849,7 @@ export default function Designer({
           }
 
           const t = result.data;
-          if (!isAdminMode && t.thumbnail_url) {
+          if (t.thumbnail_url) {
             setOpeningTemplate({ id: activeTmplId, thumbnail: t.thumbnail_url });
           }
           let p = t.product || null;
@@ -1930,12 +1954,11 @@ export default function Designer({
             templateArtworkConfig.backgroundColor,
             resolvedSides
           );
-          if (isAdminMode) {
-            if (t.canvas_json == null && t.template_json == null && !t.pages?.length) throw new Error('Missing template data.');
-            for (const page of extracted.pages.slice(1)) {
-              await canvasManager.validateTemplatePage(page.canvasJson);
-              if (!isMounted || currentSequence !== loadSequenceRef.current) return;
-            }
+          if (isAdminMode && t.canvas_json == null && t.template_json == null && !t.pages?.length) {
+            throw new Error('Missing template data.');
+          }
+          if (isAdminMode && repair.current.sources.size) {
+            for (const page of extracted.pages) page.canvasJson = relinkPage(page.canvasJson, repair.current.sources);
           }
           setPages(extracted.pages);
           setSideNames(extracted.sideNames);
@@ -1946,7 +1969,7 @@ export default function Designer({
 
           const firstPage = extracted.pages[0];
           if (firstPage) {
-            await canvasManager.loadTemplate({
+            const front = canvasManager.loadTemplate({
               id: String(t.id),
               title: t.name,
               category: t.category || 'Corporate',
@@ -1954,6 +1977,20 @@ export default function Designer({
               canvas_json: firstPage.canvasJson,
               backgroundColor: templateArtworkConfig.backgroundColor,
             }, true);
+            // Start the back alongside the front. Limit large documents to
+            // one secondary canvas at a time, and never save until all pass.
+            const remaining = async () => {
+              if (!isAdminMode) return;
+              for (const page of extracted.pages.slice(1)) {
+                if (!isMounted || currentSequence !== loadSequenceRef.current) return;
+                await canvasManager.validateTemplatePage(page.canvasJson);
+              }
+            };
+            await Promise.all([front.then(() => {
+              if (isMounted && currentSequence === loadSequenceRef.current) {
+                setOpeningTemplate({ id: activeTmplId, thumbnail: t.thumbnail_url, ready: true, checking: isAdminMode && extracted.pages.length > 1 });
+              }
+            }), remaining()]);
             if (!isMounted || currentSequence !== loadSequenceRef.current) return;
             loadedTemplateKeyRef.current = { key: loadKey, manager: canvasManager };
             readyTemplateIdRef.current = activeTmplId;
@@ -1970,6 +2007,7 @@ export default function Designer({
           }
           if (mode === 'admin-template') {
             adminTemplateReadyRef.current = true;
+            setReviewRepair(repair.current.sources.size > 0);
             if (saveQueuedRef.current) {
               saveQueuedRef.current = false;
               scheduleAutosaveRef.current();
@@ -1978,10 +2016,18 @@ export default function Designer({
         }
       } catch (err) {
         if (!isMounted || currentSequence !== loadSequenceRef.current) return;
+        canvasManager.cancelTemplateRestore();
+        canvasManager.templateRestoreFailed = true;
         adminTemplateReadyRef.current = false;
         readyTemplateIdRef.current = null;
-        if (isMounted) setOpeningTemplate({ id: activeTmplId, failed: true });
+        setOpeningTemplate(prev => ({
+          id: activeTmplId, failed: true,
+          thumbnail: prev?.id === activeTmplId ? prev.thumbnail : undefined,
+          missing: err instanceof MissingTemplateImage ? err : undefined,
+        }));
         console.warn('Could not pre-load template:', err);
+      } finally {
+        releaseImages();
       }
     };
 
@@ -1989,9 +2035,10 @@ export default function Designer({
 
     return () => {
       isMounted = false;
+      releaseImages();
       canvasManager.cancelTemplateRestore();
     };
-  }, [templateId, canvasManager, mode, productId, artworkIdProp]);
+  }, [templateId, canvasManager, mode, productId, artworkIdProp, loadStudioTemplate, repairAttempt]);
 
   // Load artwork from DB if artworkIdProp is provided
   useEffect(() => {
@@ -2162,7 +2209,7 @@ export default function Designer({
   // Load product print & folding settings when opening a product without a pre-saved template or artwork
   useEffect(() => {
     if (!productId || !canvasManager) return;
-    if (productId === 'default') return;
+    if (productId === 'default' || (templateId && mode === 'admin-template' && !artworkIdProp)) return;
 
     let isMounted = true;
     const fetchProductDetails = async () => {
@@ -2266,7 +2313,7 @@ export default function Designer({
     return () => {
       isMounted = false;
     };
-  }, [productId, templateId, artworkIdProp, canvasManager]);
+  }, [productId, templateId, artworkIdProp, canvasManager, mode]);
 
   const handleSaveAsTemplate = useCallback(async () => {
     // If we're in admin-template mode, delegate to the admin template publish logic
@@ -2971,6 +3018,33 @@ export default function Designer({
   const openingDesignTemplate = Boolean(templateId && !artworkIdProp && mode !== 'order-artwork'
     && (openingTemplate?.id !== templateId || !openingTemplate?.ready));
   const openingSavedArtwork = Boolean(artworkIdProp && (openingArtwork?.id !== artworkIdProp || !openingArtwork?.ready));
+  const missing = openingTemplate?.id === templateId ? openingTemplate?.missing : undefined;
+  const selectReplacement = async (file: File) => {
+    if (!missing || !templateId || !missing.source) return;
+    const sequence = loadSequenceRef.current;
+    setRepairError('');
+    try {
+      const png = isMagnificDownload(missing.source);
+      if (png && file.type !== 'image/png') throw new Error('Choose the original transparent PNG.');
+      const data = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(new Error('File could not be read.'));
+        reader.readAsDataURL(file);
+      });
+      const image = new Image();
+      image.src = data;
+      await image.decode();
+      if (sequence !== loadSequenceRef.current) return;
+      if (missing.width && missing.height && (image.naturalWidth !== missing.width || image.naturalHeight !== missing.height)) {
+        throw new Error('Choose an image sized ' + missing.width + ' × ' + missing.height + ' px to preserve the layout.');
+      }
+      repair.current.sources.set(missing.source, data);
+      setRepairAttempt(value => value + 1);
+    } catch (error) {
+      setRepairError(error instanceof Error ? error.message : 'Cannot read this image.');
+    }
+  };
   const openingFailed = openingSavedArtwork
     ? openingArtwork?.id === artworkIdProp && openingArtwork?.failed
     : openingTemplate?.id === templateId && openingTemplate?.failed;
@@ -3116,15 +3190,40 @@ export default function Designer({
             </div>
           )}
 
+          {openingTemplate?.checking && openingTemplate.id === templateId && (
+            <div className="absolute inset-0 z-[60] flex items-start justify-center pt-3" role="status">
+              <span className="rounded-full bg-slate-900/90 px-3 py-1.5 text-xs text-white">Checking remaining pages…</span>
+            </div>
+          )}
+          {reviewRepair && !openingDesignTemplate && (
+            <p role="status" className="absolute left-1/2 top-3 z-50 -translate-x-1/2 rounded-lg bg-amber-50 px-3 py-2 text-center text-xs text-amber-900">
+              Review the linked images. Autosave is paused until you choose Save.
+            </p>
+          )}
           {(openingDesignTemplate || openingSavedArtwork) && (
             <div className="absolute inset-0 z-[60] flex flex-col items-center justify-center gap-4 bg-[#f0f2f5] p-6">
-              {openingDesignTemplate && !openingFailed && openingThumbnail && (
-                <img src={openingThumbnail} alt="Selected template preview" className="max-h-[75%] max-w-[90%] rounded-sm object-contain shadow-md" />
+              {openingDesignTemplate && openingThumbnail && (!openingFailed || mode === "admin-template") && (
+                <img src={openingThumbnail} alt="Selected template preview" className={openingFailed ? "max-h-[42%] max-w-[85%] object-contain shadow-md" : "max-h-[75%] max-w-[90%] rounded-sm object-contain shadow-md"} />
               )}
               {openingFailed ? (
                 <div role="alert" className="text-center text-sm text-slate-700">
+                  {mode === 'admin-template' && missing ? (
+                    <div className="space-y-1">
+                      <p className="font-semibold">{openingThumbnail ? 'Saved preview · ' : ''}Image unavailable</p>
+                      <p>{missing.message}{missing.assetId && ' · Asset #' + missing.assetId}</p>
+                      <p>Saving is blocked. Link the original image to restore all matching layers.</p>
+                      {missing.source && <label className="mt-2 inline-block cursor-pointer rounded-lg bg-violet-700 px-3 py-2 text-white focus-within:ring">
+                        Link original {isMagnificDownload(missing.source) ? 'PNG' : 'image'}
+                        {!!missing.width && !!missing.height && ' · ' + missing.width + ' × ' + missing.height + ' px'}
+                        <input type="file" className="sr-only" accept={isMagnificDownload(missing.source) ? 'image/png' : 'image/png,image/jpeg,image/webp'}
+                          onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void selectReplacement(file); }} />
+                      </label>}
+                      {repairError && <p className="text-red-700">{repairError}</p>}
+                    </div>
+                  ) : <>
                   <p>{openingSavedArtwork ? 'This saved artwork could not be opened.' : 'This template could not be opened.'}</p>
                   {mode === 'admin-template' && <p>Check missing images, layer data or access permissions. Saving is blocked to protect the original.</p>}
+                  </>}
                   <button type="button" onClick={() => window.location.reload()} className="mt-2 font-semibold text-violet-700 underline">Try again</button>
                 </div>
               ) : (
@@ -3132,7 +3231,7 @@ export default function Designer({
               )}
             </div>
           )}
-          {!openingSavedArtwork && blankSavedFront?.artworkId === artworkIdProp && activePageIndex === 0 && !switchingPage && (
+          {!openingSavedArtwork && blankSavedFront && blankSavedFront.artworkId === artworkIdProp && activePageIndex === 0 && !switchingPage && (
             <div className="absolute left-1/2 top-3 z-40 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1 text-xs text-slate-700 shadow-sm">
               Saved Front is empty.
               <button type="button" onClick={() => void restoreTemplateFront()} className="font-semibold text-violet-700 underline">Restore Front from template</button>

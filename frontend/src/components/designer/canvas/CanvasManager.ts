@@ -1,4 +1,4 @@
-import { commitPage, normalizePage, stagePage } from './templateRestore';
+import { MissingTemplateImage, commitPage, normalizePage, stagePage } from './templateRestore';
 import {
   Canvas,
   Rect,
@@ -517,6 +517,20 @@ export interface DocumentHistorySnapshot {
 export class CanvasManager {
   private canvas: Canvas | null = null;
   private restoreSequence = 0;
+  private pendingTemplateImages = new Map<string, Promise<string>>();
+  private openingImages?: Map<string, Promise<string>>;
+
+  public beginTemplateOpening() {
+    // Page validation and the thumbnail tray may request the same bytes a
+    // second apart. Release references when this opening finishes or changes.
+    const cache = new Map<string, Promise<string>>();
+    this.openingImages = cache;
+    return () => {
+      if (this.openingImages === cache) this.openingImages = undefined;
+      cache.clear();
+    };
+  }
+
   public cancelTemplateRestore() {
     this.restoreSequence++;
     this.templateRestoring = false;
@@ -3201,7 +3215,16 @@ export class CanvasManager {
     const json = JSON.parse(JSON.stringify(normalizePage(rawJson)));
     const assets = new Map<string, Promise<string>>();
     const resolve = (source: string) => {
-      if (!assets.has(source)) assets.set(source, urlToSafeDataUrl(source, 10000, true, this.adminTemplateId));
+      if (assets.has(source)) return assets.get(source)!;
+      const key = (this.adminTemplateId ?? '') + ':' + source;
+      let pending = this.openingImages?.get(key) ?? this.pendingTemplateImages.get(key);
+      if (!pending) {
+        pending = urlToSafeDataUrl(source, 10000, true, this.adminTemplateId)
+          .finally(() => this.pendingTemplateImages.delete(key));
+        this.pendingTemplateImages.set(key, pending);
+      }
+      this.openingImages?.set(key, pending);
+      assets.set(source, pending);
       return assets.get(source)!;
     };
 
@@ -3223,7 +3246,7 @@ export class CanvasManager {
             break;
           } catch { /* Try the next saved reference for this image. */ }
         }
-        if (!loaded) throw new Error('A template image is unavailable or access has expired.');
+        if (!loaded) throw new MissingTemplateImage(node, sources[0] || '');
       }
       for (const paint of [node.fill, node.stroke, node.background, node.overlay]) {
         if (typeof paint?.source === 'string') paint.source = await resolve(paint.source);
@@ -3232,21 +3255,10 @@ export class CanvasManager {
         node.objects = node._objects;
         delete node._objects;
       }
-      if (Array.isArray(node.objects)) {
-        await Promise.all(node.objects.map(prepareNode));
-      }
-
-      if (Array.isArray(node._objects)) {
-        await Promise.all(node._objects.map(prepareNode));
-      }
-
-      if (node.clipPath) {
-        await prepareNode(node.clipPath);
-      }
-
-      for (const image of [node.backgroundImage, node.overlayImage]) {
-        if (image) await prepareNode(image);
-      }
+      await Promise.all([
+        ...(Array.isArray(node.objects) ? node.objects : []),
+        node.clipPath, node.backgroundImage, node.overlayImage,
+      ].filter(Boolean).map(prepareNode));
     };
 
     await prepareNode(json);

@@ -2,6 +2,30 @@ import { StaticCanvas } from 'fabric';
 
 type Json = Record<string, any>;
 
+export class MissingTemplateImage extends Error {
+  readonly source: string;
+  readonly assetId: string;
+  readonly width: number;
+  readonly height: number;
+
+  constructor(node: Json, source: string) {
+    super(typeof node.name === 'string' && !/https?:|data:|blob:/i.test(node.name)
+      ? node.name.slice(0, 110) : 'Image layer');
+    this.source = source;
+    this.assetId = /^\d+$/.test(node.providerAssetId) ? String(node.providerAssetId) : '';
+    this.width = Number(node.naturalWidth) || 0;
+    this.height = Number(node.naturalHeight) || 0;
+  }
+}
+
+// Work on a copy. The response stays unchanged until the reviewer explicitly saves.
+export function relinkPage(page: Json, replacements: Map<string, string>) {
+  if (!replacements.size) return page;
+  return JSON.parse(JSON.stringify(page, (key, value) =>
+    ['src', 'originalSrc', 'sourceUrl', 'url', 'processedUrl', 'backgroundImage', 'overlayImage', 'source'].includes(key)
+      ? replacements.get(value) ?? value : value));
+}
+
 export function normalizePage(raw: unknown, fallback?: string): Json {
   let page = typeof raw === 'string' ? JSON.parse(raw) : raw;
   if (Array.isArray(page)) {

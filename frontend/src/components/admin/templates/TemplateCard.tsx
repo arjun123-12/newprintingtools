@@ -38,6 +38,10 @@ export const TemplateCard: React.FC<TemplateCardProps> = ({
     : null;
   const openUrl = designerUrl || `/admin/templates/${template.id}/edit`;
 
+  const warmStudio = () => {
+    if (designerUrl) void import('@/components/designer/Designer').catch(() => {});
+  };
+
   const openTemplate = (event: React.MouseEvent<HTMLDivElement>) => {
     if ((event.target as HTMLElement).closest('a, button, input, label')) return;
     router.push(openUrl);
@@ -47,6 +51,8 @@ export const TemplateCard: React.FC<TemplateCardProps> = ({
     <div
       role="link"
       tabIndex={0}
+      onPointerEnter={warmStudio}
+      onFocus={warmStudio}
       onClick={openTemplate}
       onKeyDown={(event) => {
         if (event.target !== event.currentTarget) return;
@@ -63,12 +69,12 @@ export const TemplateCard: React.FC<TemplateCardProps> = ({
     >
       {/* Thumbnail */}
       <div
-        className="relative w-full bg-gray-50 pt-11 border-b border-gray-100"
+        className="relative w-full bg-gray-50 pt-9 border-b border-gray-100"
       >
         {/* Selection Checkbox */}
         {onToggleSelect && (
           <div
-            className="absolute top-2 left-2 z-10"
+            className="absolute top-1.5 left-2 z-10"
             onClick={(e) => e.stopPropagation()}
           >
             <input
@@ -94,11 +100,11 @@ export const TemplateCard: React.FC<TemplateCardProps> = ({
           </div>
         )}
 
-        <div className={`absolute top-2 ${onToggleSelect ? 'left-8' : 'left-2'}`}>
+        <div className={`absolute top-1 ${onToggleSelect ? 'left-8' : 'left-2'}`}>
           <StatusBadge status={template.is_active ? 'active' : 'inactive'} />
         </div>
 
-        <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+        <div className="absolute top-1 right-1 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
           {designerUrl && (
             <Link
               href={designerUrl}
@@ -133,7 +139,7 @@ export const TemplateCard: React.FC<TemplateCardProps> = ({
       </div>
 
       {/* Info */}
-      <div className="px-3 py-2.5">
+      <div className="px-2.5 py-1.5">
         <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
           <span className="min-w-0 break-words text-[10px] font-semibold uppercase leading-4 tracking-wide text-blue-700">
             {productName}
@@ -149,13 +155,13 @@ export const TemplateCard: React.FC<TemplateCardProps> = ({
         <Link
           href={`/admin/templates/${template.id}/edit`}
           title={template.name}
-          className="mt-1 block truncate text-[13px] font-bold leading-5 text-slate-900 transition-colors hover:text-blue-700"
+          className="mt-0.5 block truncate text-[13px] font-bold leading-5 text-slate-900 transition-colors hover:text-blue-700"
         >
           {template.name}
         </Link>
-        <TemplateCreatedDate createdAt={template.created_at} />
+        <div className="[&_time]:mt-0"><TemplateCreatedDate createdAt={template.created_at} /></div>
 
-        <div className="mt-2 flex items-center justify-between border-t border-slate-100 pt-1.5 text-xs">
+        <div className="mt-1 flex items-center justify-between border-t border-slate-100 pt-1 text-xs">
           {designerUrl ? (
             <Link
               href={designerUrl}

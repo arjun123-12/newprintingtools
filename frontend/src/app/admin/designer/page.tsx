@@ -1,5 +1,6 @@
 'use client';
 
+import { useStudioTemplate } from '@/hooks/useStudioTemplate';
 import dynamic from 'next/dynamic';
 import { useSearchParams } from 'next/navigation';
 import { Suspense } from 'react';
@@ -23,9 +24,11 @@ function AdminDesignerInner() {
   const orderItemId = searchParams.get('orderItemId') || undefined;
   const mode = searchParams.get('mode') || (templateId ? 'admin-template' : undefined);
 
+  const loadStudioTemplate = useStudioTemplate(mode === 'admin-template' && !artworkId ? templateId : undefined);
+
   return (
     <div className="w-full h-full min-h-[85vh] flex flex-col">
-      <Designer productId={productId} templateId={templateId} artworkId={artworkId} orderId={orderId} orderItemId={orderItemId} mode={mode} />
+      <Designer loadStudioTemplate={loadStudioTemplate} productId={productId} templateId={templateId} artworkId={artworkId} orderId={orderId} orderItemId={orderItemId} mode={mode} />
     </div>
   );
 }

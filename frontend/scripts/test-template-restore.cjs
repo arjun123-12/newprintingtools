@@ -13,7 +13,20 @@ async function run() {
     const js = ts.transpile(source, { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 });
     await page.addScriptTag({ content: 'var exports = {}, require = () => fabric;\n' + js });
     const result = await page.evaluate(async () => {
-      const { stagePage, normalizePage, commitPage } = window.exports;
+      const { stagePage, normalizePage, commitPage, relinkPage } = window.exports;
+      const original = { objects: [
+        { type: 'Image', src: 'missing', angle: 15 },
+        { type: 'Group', objects: [{ type: 'Image', src: 'missing', originalSrc: 'missing' }] },
+        { type: 'Image', src: 'missing', opacity: 0.25 },
+        { type: 'Textbox', text: 'missing' },
+      ] };
+      const repaired = relinkPage(original, new Map([['missing', 'replacement']]));
+      if (original.objects[0].src !== 'missing' || repaired.objects[0].angle !== 15 ||
+          repaired.objects[0].src !== 'replacement' || repaired.objects[2].src !== 'replacement' ||
+          repaired.objects[1].objects[0].originalSrc !== 'replacement' ||
+          repaired.objects[2].opacity !== 0.25 || repaired.objects[3].text !== 'missing') {
+        throw new Error('Relinking changed the original or missed a layer');
+      }
       const live = new fabric.StaticCanvas(undefined, { width: 400, height: 280 });
       const tile = document.createElement('canvas');
       tile.width = tile.height = 10;

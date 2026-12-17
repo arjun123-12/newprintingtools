@@ -543,7 +543,7 @@ export default function AdminTemplatesPage() {
           onDeleteTemplate={handleDeleteTemplate}
         />
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 items-start">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,200px),1fr))] items-start gap-2.5">
           {filteredTemplates.map((template) => (
             <TemplateCard
               key={template.id}

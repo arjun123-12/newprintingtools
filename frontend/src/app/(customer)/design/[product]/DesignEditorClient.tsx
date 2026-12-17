@@ -1,5 +1,6 @@
 'use client';
 
+import { useStudioTemplate } from '@/hooks/useStudioTemplate';
 import dynamic from 'next/dynamic';
 import { useEffect, useState } from 'react';
 import {
@@ -26,25 +27,6 @@ interface DesignEditorClientProps {
   product?: string;
 }
 
-interface TemplateApiResponse {
-  success?: boolean;
-  message?: string;
-  data?: {
-    id?: string;
-    product_id?: string | null;
-    product?: {
-      id?: string | null;
-    } | null;
-    data?: {
-      id?: string;
-      product_id?: string | null;
-      product?: {
-        id?: string | null;
-      } | null;
-    };
-  };
-}
-
 function LoadingStudio({ message }: { message: string }) {
   return (
     <div className="fixed inset-0 flex flex-col items-center justify-center gap-3 bg-slate-900 text-white">
@@ -67,6 +49,7 @@ export default function DesignEditorClient({
   const artworkId = searchParams.get('artworkId') || undefined;
   const templateId = searchParams.get('templateId') || undefined;
   const mode = searchParams.get('mode') || undefined;
+  const loadStudioTemplate = useStudioTemplate(mode === 'admin-template' && !artworkId ? templateId : undefined);
   const productIdFromQuery =
     searchParams.get('productId') || undefined;
 
@@ -111,7 +94,7 @@ export default function DesignEditorClient({
         }
       };
       void resolveArtworkProduct();
-    } else if (!initialProductId || initialProductId === 'default') {
+    } else if (mode !== 'admin-template' && (!initialProductId || initialProductId === 'default')) {
       const controller = new AbortController();
       const resolveDefaultProduct = async () => {
         try {
@@ -160,46 +143,19 @@ export default function DesignEditorClient({
       setTemplateError(null);
 
       try {
-        const response = await fetch(
-          `${API_URL}/admin/templates/${encodeURIComponent(templateId)}`,
-          {
-            method: 'GET',
-            headers: {
-              Accept: 'application/json',
-              Authorization: `Bearer ${token}`,
-            },
-            signal: controller.signal,
-          }
-        );
-
-        const result = (await response
-          .json()
-          .catch(() => null)) as TemplateApiResponse | null;
-
+        if (!loadStudioTemplate) return;
+        const response = await loadStudioTemplate();
+        const result = response.result;
+        if (controller.signal.aborted) return;
         if (response.status === 401) {
           removeAuthToken();
           router.replace('/admin/login');
           throw new Error('Your login session has expired.');
         }
-
-        if (!response.ok) {
-          throw new Error(
-            result?.message ??
-            `Could not load template (${response.status}).`
-          );
-        }
-
-        const templateData = result?.data?.data ?? result?.data;
-        const loadedProductId =
-          templateData?.product_id ??
-          templateData?.product?.id ??
-          undefined;
-
-        if (loadedProductId && loadedProductId !== 'default') {
-          setResolvedProductId(String(loadedProductId));
-        } else {
-          setResolvedProductId(undefined);
-        }
+        if (!response.ok) throw new Error(result?.message || 'Could not load template.');
+        const template = result?.data?.data ?? result?.data;
+        const productId = template?.product_id ?? template?.product?.id;
+        setResolvedProductId(productId && productId !== 'default' ? String(productId) : undefined);
       } catch (error) {
         if (controller.signal.aborted) return;
 
@@ -220,7 +176,7 @@ export default function DesignEditorClient({
     return () => {
       controller.abort();
     };
-  }, [initialProductId, mode, router, templateId, artworkId]);
+  }, [initialProductId, mode, router, templateId, artworkId, loadStudioTemplate]);
 
   if (isResolvingTemplate) {
     return <LoadingStudio message="Loading template product..." />;
@@ -251,6 +207,7 @@ export default function DesignEditorClient({
 
   return (
     <Designer
+      loadStudioTemplate={loadStudioTemplate}
       productId={resolvedProductId}
       artworkId={artworkId}
       templateId={templateId}
