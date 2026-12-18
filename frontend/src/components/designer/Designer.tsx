@@ -923,7 +923,11 @@ export default function Designer({
         }
         for (const key of Object.keys(value)) {
           const source = value[key];
-          if (isImageObject && sourceKeys.has(key) && typeof source === 'string' &&
+          // The server validates source URL fields recursively, including in
+          // legacy objects that do not retain Fabric's `type: Image` marker.
+          // Persist those fields even when this node is not recognized as an
+          // image object so one stale URL cannot reject the whole template.
+          if (sourceKeys.has(key) && typeof source === 'string' &&
               (isEmbeddedImageSource(source) || isRemoteImageSource(source) ||
                 (copyR2ToApplicationStorage && isR2ImageUrl(source)))) {
             value[key] = await persistCanvasImageSource(source, metadata, copyR2ToApplicationStorage);
