@@ -868,6 +868,48 @@ export default function Designer({
         const isImageObject = imageContext || type === 'image';
         const metadata = imageSourceMetadata(value);
 
+        // Fabric may keep the current `src` on application storage while
+        // retaining a stale provider URL in originalSrc/sourceUrl. The API
+        // validates every one of those fields, so normalize the complete
+        // image object around one durable source before serializing it.
+        if (isImageObject) {
+          const imageSourceKeys = [
+            'src', 'originalSrc', 'sourceUrl', 'processedUrl', 'url', 'source',
+          ];
+          const candidates = imageSourceKeys
+            .map((key) => value[key])
+            .filter((source): source is string => typeof source === 'string' && source.length > 0);
+          const appStoredSource = candidates.find((source) =>
+            isPersistedStorageImageUrl(source) &&
+            !(copyR2ToApplicationStorage && isR2ImageUrl(source))
+          );
+          const src = typeof value.src === 'string' ? value.src : '';
+          // The visible `src` is authoritative when it is embedded or remote;
+          // only fall back to metadata URLs when src is already durable.
+          const sourceToPersist = isEmbeddedImageSource(src) || isRemoteImageSource(src) ||
+            (copyR2ToApplicationStorage && isR2ImageUrl(src))
+            ? src
+            : appStoredSource || candidates.find(isEmbeddedImageSource) ||
+              candidates.find((source) => isRemoteImageSource(source) ||
+                (copyR2ToApplicationStorage && isR2ImageUrl(source)));
+
+          if (sourceToPersist) {
+            const sourceIsAlreadyStored = isPersistedStorageImageUrl(sourceToPersist) &&
+              !(copyR2ToApplicationStorage && isR2ImageUrl(sourceToPersist));
+            const durableSource = sourceIsAlreadyStored
+              ? formatImageUrl(sourceToPersist)
+              : await persistCanvasImageSource(sourceToPersist, metadata, copyR2ToApplicationStorage);
+            for (const key of imageSourceKeys) {
+              const source = value[key];
+              if (typeof source === 'string' && source.length > 0 &&
+                  (isEmbeddedImageSource(source) || isRemoteImageSource(source) ||
+                    (copyR2ToApplicationStorage && isR2ImageUrl(source)))) {
+                value[key] = durableSource;
+              }
+            }
+          }
+        }
+
         // Inactive pages bypass the live Fabric upload. Prefer their actual PNG
         // over a stale provider reference when the original bytes are identical.
         if (typeof value.src === 'string' && value.src === value.originalSrc &&
