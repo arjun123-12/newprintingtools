@@ -338,7 +338,7 @@ class UploadController extends Controller
                     ]
                 );
 
-                $url = url('/storage/' . ltrim($path, '/'));
+                $url = url('/api/v1/storage/' . ltrim($path, '/'));
 
                 $upload = CustomerUpload::create([
                     'user_id' => $request->user()?->id,
@@ -485,7 +485,7 @@ class UploadController extends Controller
 
             DB::commit();
 
-            $url = url('/storage/' . ltrim($path, '/'));
+            $url = url('/api/v1/storage/' . ltrim($path, '/'));
 
             return response()->json([
                 'success' => true,
