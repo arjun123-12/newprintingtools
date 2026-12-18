@@ -27,8 +27,12 @@ class RemoveBackgroundController extends Controller
         ]);
 
         try {
-            $result = $this->freepikDownloadService->removeBackground(
+            $imageUrl = $this->normalizeLegacyStorageUrl(
                 $validated['image_url']
+            );
+
+            $result = $this->freepikDownloadService->removeBackground(
+                $imageUrl
             );
 
             $data = $this->normalizeResponseData($result);
@@ -50,6 +54,42 @@ class RemoveBackgroundController extends Controller
                 'message' => $exception->getMessage(),
             ], $status);
         }
+    }
+
+    /**
+     * Old designer uploads stored /storage/... URLs, but private R2 assets are
+     * served by the /api/v1/storage/... route. Keep existing saved designs
+     * working by correcting only legacy URLs on this application's own host.
+     */
+    private function normalizeLegacyStorageUrl(string $imageUrl): string
+    {
+        $parts = parse_url($imageUrl);
+        if (!is_array($parts) || empty($parts['host']) || empty($parts['path'])) {
+            return $imageUrl;
+        }
+
+        $appHost = strtolower((string) parse_url(
+            (string) config('app.url'),
+            PHP_URL_HOST
+        ));
+        $requestHost = strtolower(request()->getHost());
+        $imageHost = strtolower((string) $parts['host']);
+
+        if (!in_array($imageHost, array_filter([$appHost, $requestHost]), true)) {
+            return $imageUrl;
+        }
+
+        if (!str_starts_with($parts['path'], '/storage/')) {
+            return $imageUrl;
+        }
+
+        $scheme = $parts['scheme'] ?? 'https';
+        $authority = $parts['host']
+            . (isset($parts['port']) ? ':' . $parts['port'] : '');
+        $query = isset($parts['query']) ? '?' . $parts['query'] : '';
+
+        return $scheme . '://' . $authority
+            . '/api/v1' . $parts['path'] . $query;
     }
 
     /**
