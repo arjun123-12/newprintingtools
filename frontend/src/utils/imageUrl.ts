@@ -50,6 +50,18 @@ export function isPersistedStorageImageUrl(value: unknown): value is string {
   return false;
 }
 
+/** Public R2 URLs are durable, but admin template saves copy them into app storage. */
+export function isR2ImageUrl(value: unknown): value is string {
+  if (typeof value !== 'string' || !value.trim()) return false;
+  try {
+    const parsed = new URL(formatImageUrl(value));
+    return parsed.hostname.endsWith('.r2.dev') ||
+      (!!R2_PUBLIC_URL && parsed.origin === new URL(R2_PUBLIC_URL).origin);
+  } catch {
+    return false;
+  }
+}
+
 // Legacy assets sometimes retained the generic response MIME. Preserve the bytes.
 export function normalizeEmbeddedImage(value: string): string {
   return value.replace(/^data:(?:application|binary)\/octet-stream;base64,(?=iVBORw0KGgo)/i, 'data:image/png;base64,')
@@ -233,9 +245,9 @@ export async function urlToSafeDataUrl(
     } else if (signed && recoveryUrl) {
       addCandidate(formatted);
     } else if (isDirectCorsCdnUrl(formatted)) {
-      // Load verified CORS-enabled R2 CDN images directly first, falling back to PHP proxy if needed
-      addCandidate(formatted);
+      // Public R2 URLs may not send CORS headers; try the same-origin proxy first.
       addCandidate(getProxiedImageUrl(formatted));
+      addCandidate(formatted);
     } else {
       // Proxy first for backend storage and third-party assets.
       addCandidate(getProxiedImageUrl(formatted));

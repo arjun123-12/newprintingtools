@@ -65,7 +65,7 @@ import {
 } from '@/services/designTemplateService';
 import { useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/services/api/client';
-import { formatImageUrl, isMagnificDownload, isPersistedStorageImageUrl, normalizeEmbeddedImage, urlToSafeDataUrl } from '@/utils/imageUrl';
+import { formatImageUrl, isMagnificDownload, isPersistedStorageImageUrl, isR2ImageUrl, normalizeEmbeddedImage, urlToSafeDataUrl } from '@/utils/imageUrl';
 import { AlertTriangle } from 'lucide-react';
 import {
   getAuthToken,
@@ -719,10 +719,12 @@ export default function Designer({
   /** Copy embedded and third-party image bytes into our durable storage. */
   const persistCanvasImageSource = useCallback(async (
     source: string,
-    metadata: CanvasImageSourceMetadata = {}
+    metadata: CanvasImageSourceMetadata = {},
+    copyR2ToApplicationStorage = false
   ): Promise<string> => {
     const normalized = normalizeEmbeddedImage(source);
-    if (isPersistedStorageImageUrl(normalized)) {
+    if (isPersistedStorageImageUrl(normalized) &&
+        !(copyR2ToApplicationStorage && isR2ImageUrl(normalized))) {
       return formatImageUrl(normalized);
     }
 
@@ -743,7 +745,10 @@ export default function Designer({
   /**
    * Replace embedded sources on the active Fabric canvas before serialization.
    */
-  const uploadBase64ImagesInCanvas = useCallback(async (fabricCanvas: any) => {
+  const uploadBase64ImagesInCanvas = useCallback(async (
+    fabricCanvas: any,
+    copyR2ToApplicationStorage = false
+  ) => {
     let hasModifications = false;
 
     const processObject = async (anyObj: any) => {
@@ -767,10 +772,12 @@ export default function Designer({
         anyObj.src;
 
       if (anyObj.type === 'image' &&
-          (isEmbeddedImageSource(src) || isRemoteImageSource(src))) {
+          (isEmbeddedImageSource(src) || isRemoteImageSource(src) ||
+            (copyR2ToApplicationStorage && isR2ImageUrl(src)))) {
         const uploadedUrl = await persistCanvasImageSource(
           src,
-          imageSourceMetadata(anyObj)
+          imageSourceMetadata(anyObj),
+          copyR2ToApplicationStorage
         );
         const storedUrl = formatImageUrl(uploadedUrl);
 
@@ -827,7 +834,8 @@ export default function Designer({
    * data: image can still make the complete template request fail with 422.
    */
   const replaceEmbeddedImageSourcesInJson = useCallback(async (
-    sourceValue: any
+    sourceValue: any,
+    copyR2ToApplicationStorage = false
   ): Promise<any> => {
     const clonedValue =
       typeof structuredClone === 'function'
@@ -840,8 +848,9 @@ export default function Designer({
 
     const walk = async (value: any, imageContext = false): Promise<any> => {
       if (typeof value === 'string') value = normalizeEmbeddedImage(value);
-      if (imageContext && typeof value === 'string' && isRemoteImageSource(value)) {
-        return persistCanvasImageSource(value);
+      if (imageContext && typeof value === 'string' &&
+          (isRemoteImageSource(value) || (copyR2ToApplicationStorage && isR2ImageUrl(value)))) {
+        return persistCanvasImageSource(value, {}, copyR2ToApplicationStorage);
       }
       if (isEmbeddedImageSource(value)) {
         return persistCanvasImageSource(value);
@@ -865,7 +874,7 @@ export default function Designer({
             isMagnificDownload(value.sourceUrl)) {
           const png = normalizeEmbeddedImage(value.src);
           if (png.startsWith('data:image/png;base64,iVBORw0KGgo')) {
-            const storedUrl = await persistCanvasImageSource(png, metadata);
+            const storedUrl = await persistCanvasImageSource(png, metadata, copyR2ToApplicationStorage);
             value.sourceUrl = storedUrl;
             value.originalSrc = storedUrl;
           }
@@ -873,8 +882,9 @@ export default function Designer({
         for (const key of Object.keys(value)) {
           const source = value[key];
           if (isImageObject && sourceKeys.has(key) && typeof source === 'string' &&
-              (isEmbeddedImageSource(source) || isRemoteImageSource(source))) {
-            value[key] = await persistCanvasImageSource(source, metadata);
+              (isEmbeddedImageSource(source) || isRemoteImageSource(source) ||
+                (copyR2ToApplicationStorage && isR2ImageUrl(source)))) {
+            value[key] = await persistCanvasImageSource(source, metadata, copyR2ToApplicationStorage);
           } else {
             const childIsImage = isImageObject || key === 'backgroundImage' || key === 'overlayImage';
             value[key] = await walk(source, childIsImage);
@@ -889,7 +899,8 @@ export default function Designer({
   }, [persistCanvasImageSource]);
 
   const uploadBase64ImagesInPages = useCallback(async (
-    sourcePages: PageData[]
+    sourcePages: PageData[],
+    copyR2ToApplicationStorage = false
   ): Promise<PageData[]> => {
     const cleanedPages: PageData[] = [];
 
@@ -897,7 +908,8 @@ export default function Designer({
       cleanedPages.push({
         ...page,
         canvasJson: await replaceEmbeddedImageSourcesInJson(
-          page.canvasJson
+          page.canvasJson,
+          copyR2ToApplicationStorage
         ),
       });
     }
@@ -1424,15 +1436,15 @@ export default function Designer({
       throw new Error('Fabric canvas is not ready.');
     }
 
-    // Upload data:/blob: images before serializing the active canvas.
-    await uploadBase64ImagesInCanvas(fabricCanvas);
+    // Copy public R2 images into application storage for admin templates.
+    await uploadBase64ImagesInCanvas(fabricCanvas, true);
 
     // Ensure the current active canvas is synced into the pages array
     const currentPages = await getCurrentPagesState();
 
     // Clean inactive page JSON as well. One Base64 image on any page would
     // cause Laravel to reject the complete template request with 422.
-    const updatedPages = await uploadBase64ImagesInPages(currentPages);
+    const updatedPages = await uploadBase64ImagesInPages(currentPages, true);
 
     // We get the thumbnail from the active page (or page 1) which was updated in getCurrentPagesState
     const activePage = updatedPages[activePageIndex] || updatedPages[0];
