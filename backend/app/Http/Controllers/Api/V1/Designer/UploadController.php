@@ -207,6 +207,8 @@ class UploadController extends Controller
                 'string',
                 'max:255',
             ],
+            'source_asset_name' => ['nullable', 'string', 'max:255'],
+            'source_url' => ['nullable', 'url', 'max:2048'],
         ]);
 
         return $this->storeImage(
@@ -246,6 +248,8 @@ class UploadController extends Controller
             'session_id' => ['nullable', 'string', 'max:255'],
             'source_provider' => ['nullable', 'string', 'max:100'],
             'source_provider_asset_id' => ['nullable', 'string', 'max:255'],
+            'source_asset_name' => ['nullable', 'string', 'max:255'],
+            'source_url' => ['nullable', 'url', 'max:2048'],
         ]);
 
         // Retain original PSD file privately in r2_private (never exposed via predictable public URL)
@@ -300,6 +304,8 @@ class UploadController extends Controller
                 'string',
                 'max:255',
             ],
+            'source_asset_name' => ['nullable', 'string', 'max:255'],
+            'source_url' => ['nullable', 'url', 'max:2048'],
         ]);
 
         $file = $request->file('image');
@@ -451,6 +457,10 @@ class UploadController extends Controller
                         'width' => $width,
                         'height' => $height,
                         'processing_type' => $processingType,
+                        'source_provider' => $validated['source_provider'] ?? null,
+                        'source_provider_asset_id' => $validated['source_provider_asset_id'] ?? null,
+                        'source_asset_name' => $validated['source_asset_name'] ?? null,
+                        'source_url' => $this->sanitizedSourceUrl($validated['source_url'] ?? null),
                     ],
                 ]
             );
@@ -459,7 +469,7 @@ class UploadController extends Controller
             $upload = CustomerUpload::create([
                 'user_id' => $request->user()?->id,
                 'session_id' => $sessionId,
-                'file_name' => $file->getClientOriginalName(),
+                'file_name' => $validated['source_asset_name'] ?? $file->getClientOriginalName(),
                 'file_path' => $path,
                 'storage_disk' => $disk,
                 'mime_type' => $mimeType,
@@ -517,6 +527,24 @@ class UploadController extends Controller
                     : null,
             ], 500);
         }
+    }
+
+    /** Keep attribution useful without retaining signed query strings or fragments. */
+    private function sanitizedSourceUrl(?string $sourceUrl): ?string
+    {
+        if (!is_string($sourceUrl) || trim($sourceUrl) === '') {
+            return null;
+        }
+
+        $parts = parse_url($sourceUrl);
+        if (empty($parts['host']) ||
+            !in_array(strtolower((string) ($parts['scheme'] ?? '')), ['http', 'https'], true)) {
+            return null;
+        }
+
+        return strtolower($parts['scheme']) . '://' . strtolower($parts['host'])
+            . ($parts['port'] ?? null ? ':' . $parts['port'] : '')
+            . ($parts['path'] ?? '/');
     }
 
     private function extensionForMimeType(string $mimeType): string

@@ -65,7 +65,7 @@ import {
 } from '@/services/designTemplateService';
 import { useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/services/api/client';
-import { formatImageUrl, isMagnificDownload, normalizeEmbeddedImage, urlToSafeDataUrl } from '@/utils/imageUrl';
+import { formatImageUrl, isMagnificDownload, isPersistedStorageImageUrl, normalizeEmbeddedImage, urlToSafeDataUrl } from '@/utils/imageUrl';
 import { AlertTriangle } from 'lucide-react';
 import {
   getAuthToken,
@@ -91,6 +91,31 @@ function isEmbeddedImageSource(value: unknown): value is EmbeddedImageSource {
     typeof value === 'string' &&
     (value.startsWith('data:image/') || value.startsWith('blob:'))
   );
+}
+
+interface CanvasImageSourceMetadata {
+  provider?: string;
+  providerAssetId?: string;
+  name?: string;
+  sourceUrl?: string;
+}
+
+function isRemoteImageSource(value: unknown): value is string {
+  return typeof value === 'string' && /^https?:\/\//i.test(value) &&
+    !isPersistedStorageImageUrl(value);
+}
+
+function imageSourceMetadata(image: any): CanvasImageSourceMetadata {
+  const providerAssetId = image?.providerAssetId ?? image?.provider_asset_id ?? image?.assetId;
+  return {
+    provider: typeof image?.provider === 'string'
+      ? image.provider
+      : (typeof image?.sourceProvider === 'string' ? image.sourceProvider : 'designer'),
+    providerAssetId: typeof providerAssetId === 'string' || typeof providerAssetId === 'number'
+      ? String(providerAssetId)
+      : undefined,
+    name: typeof image?.name === 'string' ? image.name : undefined,
+  };
 }
 
 function extensionForImageMimeType(mimeType: string): string {
@@ -580,7 +605,8 @@ export default function Designer({
    * Repeated sources are cached so multipage saves do not upload duplicates.
    */
   const uploadEmbeddedImageSource = useCallback(async (
-    source: string
+    source: string,
+    metadata: CanvasImageSourceMetadata = {}
   ): Promise<string> => {
     const cachedUrl = canvasImageUploadCacheRef.current.get(source);
     if (cachedUrl) {
@@ -618,7 +644,22 @@ export default function Designer({
 
     const formData = new FormData();
     formData.append('image', file);
-    formData.append('source_provider', 'designer');
+    formData.append('source_provider', metadata.provider || 'designer');
+    if (metadata.providerAssetId) {
+      formData.append('source_provider_asset_id', metadata.providerAssetId);
+    }
+    if (metadata.name) {
+      formData.append('source_asset_name', metadata.name.slice(0, 255));
+    }
+    const sourceUrl = metadata.sourceUrl || (/^https?:\/\//i.test(source) ? source : '');
+    if (sourceUrl) {
+      try {
+        const parsedSource = new URL(sourceUrl);
+        formData.append('source_url', `${parsedSource.origin}${parsedSource.pathname}`);
+      } catch {
+        // The source URL is optional metadata. File persistence remains mandatory.
+      }
+    }
 
     const token = getAuthToken();
     const uploadResponse = await fetch(
@@ -675,6 +716,30 @@ export default function Designer({
     return storedUrl;
   }, []);
 
+  /** Copy embedded and third-party image bytes into our durable storage. */
+  const persistCanvasImageSource = useCallback(async (
+    source: string,
+    metadata: CanvasImageSourceMetadata = {}
+  ): Promise<string> => {
+    const normalized = normalizeEmbeddedImage(source);
+    if (isPersistedStorageImageUrl(normalized)) {
+      return formatImageUrl(normalized);
+    }
+
+    const cachedUrl = canvasImageUploadCacheRef.current.get(normalized);
+    if (cachedUrl) return cachedUrl;
+
+    const imageData = isEmbeddedImageSource(normalized)
+      ? normalized
+      : await urlToSafeDataUrl(normalized, 15000, true);
+    const storedUrl = await uploadEmbeddedImageSource(imageData, {
+      ...metadata,
+      sourceUrl: isRemoteImageSource(normalized) ? normalized : metadata.sourceUrl,
+    });
+    canvasImageUploadCacheRef.current.set(normalized, storedUrl);
+    return storedUrl;
+  }, [uploadEmbeddedImageSource]);
+
   /**
    * Replace embedded sources on the active Fabric canvas before serialization.
    */
@@ -701,8 +766,12 @@ export default function Designer({
         anyObj.get?.('src') ||
         anyObj.src;
 
-      if (anyObj.type === 'image' && isEmbeddedImageSource(src)) {
-        const uploadedUrl = await uploadEmbeddedImageSource(src);
+      if (anyObj.type === 'image' &&
+          (isEmbeddedImageSource(src) || isRemoteImageSource(src))) {
+        const uploadedUrl = await persistCanvasImageSource(
+          src,
+          imageSourceMetadata(anyObj)
+        );
         const storedUrl = formatImageUrl(uploadedUrl);
 
         // Keep an existing data URL on the live Fabric object. Reloading the
@@ -720,7 +789,7 @@ export default function Designer({
 
         const existingOriginal = normalizeEmbeddedImage(anyObj.originalSrc || anyObj.get?.('originalSrc') || '');
         const preserveOriginal =
-          existingOriginal && !isEmbeddedImageSource(existingOriginal) && !isMagnificDownload(existingOriginal)
+          existingOriginal && isPersistedStorageImageUrl(existingOriginal)
             ? existingOriginal
             : storedUrl;
 
@@ -751,7 +820,7 @@ export default function Designer({
     }
 
     return hasModifications;
-  }, [uploadEmbeddedImageSource]);
+  }, [persistCanvasImageSource]);
 
   /**
    * Clean inactive page JSON too. Otherwise an earlier page containing a
@@ -765,42 +834,50 @@ export default function Designer({
         ? structuredClone(sourceValue)
         : JSON.parse(JSON.stringify(sourceValue));
 
-    const walk = async (value: any): Promise<any> => {
+    const sourceKeys = new Set([
+      'src', 'originalSrc', 'sourceUrl', 'processedUrl', 'url', 'source',
+    ]);
+
+    const walk = async (value: any, imageContext = false): Promise<any> => {
       if (typeof value === 'string') value = normalizeEmbeddedImage(value);
+      if (imageContext && typeof value === 'string' && isRemoteImageSource(value)) {
+        return persistCanvasImageSource(value);
+      }
       if (isEmbeddedImageSource(value)) {
-        return uploadEmbeddedImageSource(value);
+        return persistCanvasImageSource(value);
       }
 
       if (Array.isArray(value)) {
         for (let index = 0; index < value.length; index += 1) {
-          value[index] = await walk(value[index]);
+          value[index] = await walk(value[index], imageContext);
         }
         return value;
       }
 
       if (value && typeof value === 'object') {
+        const type = typeof value.type === 'string' ? value.type.toLowerCase() : '';
+        const isImageObject = imageContext || type === 'image';
+        const metadata = imageSourceMetadata(value);
+
         // Inactive pages bypass the live Fabric upload. Prefer their actual PNG
         // over a stale provider reference when the original bytes are identical.
         if (typeof value.src === 'string' && value.src === value.originalSrc &&
             isMagnificDownload(value.sourceUrl)) {
           const png = normalizeEmbeddedImage(value.src);
           if (png.startsWith('data:image/png;base64,iVBORw0KGgo')) {
-            value.sourceUrl = await uploadEmbeddedImageSource(png);
+            const storedUrl = await persistCanvasImageSource(png, metadata);
+            value.sourceUrl = storedUrl;
+            value.originalSrc = storedUrl;
           }
         }
         for (const key of Object.keys(value)) {
-          if (['src', 'originalSrc', 'sourceUrl', 'processedUrl', 'url', 'source', 'backgroundImage', 'overlayImage'].includes(key)
-              && isMagnificDownload(value[key])) {
-            const temporaryUrl = value[key];
-            let storedUrl = canvasImageUploadCacheRef.current.get(temporaryUrl);
-            if (!storedUrl) {
-              const png = await urlToSafeDataUrl(temporaryUrl, 15000, true);
-              storedUrl = await uploadEmbeddedImageSource(png);
-              canvasImageUploadCacheRef.current.set(temporaryUrl, storedUrl);
-            }
-            value[key] = storedUrl;
+          const source = value[key];
+          if (isImageObject && sourceKeys.has(key) && typeof source === 'string' &&
+              (isEmbeddedImageSource(source) || isRemoteImageSource(source))) {
+            value[key] = await persistCanvasImageSource(source, metadata);
           } else {
-            value[key] = await walk(value[key]);
+            const childIsImage = isImageObject || key === 'backgroundImage' || key === 'overlayImage';
+            value[key] = await walk(source, childIsImage);
           }
         }
       }
@@ -809,7 +886,7 @@ export default function Designer({
     };
 
     return walk(clonedValue);
-  }, [uploadEmbeddedImageSource]);
+  }, [persistCanvasImageSource]);
 
   const uploadBase64ImagesInPages = useCallback(async (
     sourcePages: PageData[]

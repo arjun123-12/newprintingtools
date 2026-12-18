@@ -79,7 +79,12 @@ class FreepikDownloadService
                 : $this->storeRasterBytes(
                     $response->body(),
                     (string) ($response->header('Content-Type') ?? ''),
-                    "designer/freepik/{$id}"
+                    "designer/freepik/{$id}",
+                    [
+                        'source_provider' => 'freepik',
+                        'source_provider_asset_id' => (string) $id,
+                        'source_asset_name' => $details['title'] ?? $details['name'] ?? null,
+                    ]
                 );
         } elseif ($remoteUrl !== null) {
             $storedAsset = $isPsd
@@ -89,7 +94,13 @@ class FreepikDownloadService
                 )
                 : $this->storeRemoteImage(
                     $remoteUrl,
-                    "designer/freepik/{$id}"
+                    "designer/freepik/{$id}",
+                    metadata: [
+                        'source_provider' => 'freepik',
+                        'source_provider_asset_id' => (string) $id,
+                        'source_asset_name' => $details['title'] ?? $details['name'] ?? null,
+                        'source_url' => $this->sanitizedSourceUrl($remoteUrl),
+                    ]
                 );
         } elseif ($isPsd) {
             // Never silently replace a requested layered PSD with a preview.
@@ -109,7 +120,13 @@ class FreepikDownloadService
 
             $storedAsset = $this->storeRemoteImage(
                 $previewUrl,
-                "designer/freepik/{$id}"
+                "designer/freepik/{$id}",
+                metadata: [
+                    'source_provider' => 'freepik',
+                    'source_provider_asset_id' => (string) $id,
+                    'source_asset_name' => $details['title'] ?? $details['name'] ?? null,
+                    'source_url' => $this->sanitizedSourceUrl($previewUrl),
+                ]
             );
         }
 
@@ -235,7 +252,13 @@ class FreepikDownloadService
             $temporaryUrl,
             'designer/removed-backgrounds',
             'png',
-            app(ObjectStorageService::class)->publicDisk()
+            app(ObjectStorageService::class)->publicDisk(),
+            [
+                'source_provider' => 'magnific',
+                'source_provider_asset_id' => $this->magnificImageId($temporaryUrl),
+                'source_url' => $this->sanitizedSourceUrl($temporaryUrl),
+                'processing_type' => 'remove_background',
+            ]
         );
 
         return [
@@ -254,7 +277,8 @@ class FreepikDownloadService
         string $remoteUrl,
         string $directory,
         ?string $forcedExtension = null,
-        ?string $diskName = null
+        ?string $diskName = null,
+        array $metadata = []
     ): array {
         $this->ensurePublicHttpUrl($remoteUrl);
 
@@ -291,14 +315,15 @@ class FreepikDownloadService
             (string) ($response->header('Content-Type') ?? '')
         )[0]));
 
+        if (in_array($mimeType, ['image/x-png', 'application/octet-stream', 'binary/octet-stream'], true)) {
+            $mimeType = 'image/png';
+        }
+
         $allowedMimeTypes = [
             'image/jpeg' => 'jpg',
             'image/png' => 'png',
             'image/webp' => 'webp',
             'image/gif' => 'gif',
-            'image/x-png' => 'png',
-            'application/octet-stream' => 'png',
-            'binary/octet-stream' => 'png',
         ];
 
         if (!isset($allowedMimeTypes[$mimeType]) && empty($forcedExtension)) {
@@ -342,12 +367,17 @@ class FreepikDownloadService
             ? trim($diskName)
             : app(ObjectStorageService::class)->publicDisk();
 
-        if (!Storage::disk($disk)->put($path, $body)) {
-            throw new RuntimeException(
-                'The downloaded image could not be stored.',
-                500
-            );
-        }
+        $storageObject = app(ObjectStorageService::class)->putContents(
+            contents: $body,
+            category: ObjectStorageService::CATEGORY_DESIGNER_ASSET,
+            key: $path,
+            mimeType: $mimeType,
+            originalName: basename($path),
+            context: [
+                'disk' => $disk,
+                'metadata' => $metadata,
+            ]
+        );
 
         // Do not return a URL unless the file genuinely exists. This prevents
         // the frontend from receiving a plausible /storage URL for a file that
@@ -372,7 +402,7 @@ class FreepikDownloadService
             'path' => $path,
             'url' => $directory === 'designer/removed-backgrounds'
                 ? route('designer.removed-backgrounds.show', ['filename' => basename($path)])
-                : Storage::disk($disk)->url($path),
+                : ($storageObject->public_url ?: app(ObjectStorageService::class)->publicUrl($disk, $path)),
             'mime_type' => $mimeType,
             'extension' => $extension,
         ];
@@ -546,7 +576,8 @@ class FreepikDownloadService
     private function storeRasterBytes(
         string $body,
         string $contentType,
-        string $directory
+        string $directory,
+        array $metadata = []
     ): array {
         $mimeType = strtolower(trim(explode(';', $contentType)[0]));
         $allowedMimeTypes = [
@@ -578,19 +609,43 @@ class FreepikDownloadService
             . $extension;
         $disk = app(ObjectStorageService::class)->publicDisk();
 
-        if (!Storage::disk($disk)->put($path, $body)) {
-            throw new RuntimeException(
-                'The downloaded image could not be stored.',
-                500
-            );
-        }
+        $storageObject = app(ObjectStorageService::class)->putContents(
+            contents: $body,
+            category: ObjectStorageService::CATEGORY_DESIGNER_ASSET,
+            key: $path,
+            mimeType: $mimeType,
+            originalName: basename($path),
+            context: [
+                'disk' => $disk,
+                'metadata' => $metadata,
+            ]
+        );
 
         return [
             'path' => $path,
-            'url' => Storage::disk($disk)->url($path),
+            'url' => $storageObject->public_url ?: app(ObjectStorageService::class)->publicUrl($disk, $path),
             'mime_type' => $mimeType,
             'extension' => $extension,
         ];
+    }
+
+    private function sanitizedSourceUrl(string $url): ?string
+    {
+        $parts = parse_url($url);
+        if (empty($parts['host']) || !in_array(strtolower((string) ($parts['scheme'] ?? '')), ['http', 'https'], true)) {
+            return null;
+        }
+
+        return strtolower((string) $parts['scheme']) . '://' . strtolower($parts['host'])
+            . ($parts['port'] ?? null ? ':' . $parts['port'] : '')
+            . ($parts['path'] ?? '/');
+    }
+
+    private function magnificImageId(string $url): ?string
+    {
+        return preg_match('~^https://api\.magnific\.com/v1/ai/beta/images/download/([a-f0-9-]{36})/~i', $url, $match)
+            ? $match[1]
+            : null;
     }
 
     private function resolveRequestedFormat(

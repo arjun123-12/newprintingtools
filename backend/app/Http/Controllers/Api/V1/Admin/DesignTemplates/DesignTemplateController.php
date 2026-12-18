@@ -697,6 +697,19 @@ class DesignTemplateController extends Controller
             }
         });
 
+        array_walk_recursive($canvasJson, function ($value, $key) {
+            if (!is_string($value) || !in_array($key, ['src', 'originalSrc', 'sourceUrl',
+                'processedUrl', 'backgroundImage', 'overlayImage'], true)) {
+                return;
+            }
+
+            if (preg_match('~^https?://~i', $value) && !$this->isDurableImageUrl($value)) {
+                throw ValidationException::withMessages([
+                    'canvas_json' => ['Store each image in application storage before saving this template.'],
+                ]);
+            }
+        });
+
         if (
             str_contains(
                 $encoded,
@@ -713,6 +726,39 @@ class DesignTemplateController extends Controller
                 ],
             ]);
         }
+    }
+
+    private function isDurableImageUrl(string $url): bool
+    {
+        $r2PublicUrl = rtrim((string) config('filesystems.disks.r2_public.url'), '/');
+        if ($r2PublicUrl !== '' && str_starts_with($url, $r2PublicUrl . '/')) {
+            return true;
+        }
+
+        $parts = parse_url($url);
+        if (!is_array($parts) || empty($parts['host'])) {
+            return false;
+        }
+
+        if (str_ends_with(strtolower($parts['host']), '.r2.dev')) {
+            return true;
+        }
+
+        $path = rawurldecode((string) ($parts['path'] ?? ''));
+        if (preg_match('~^/(?:api/v1/)?storage/|^/public/storage/~i', $path) ||
+            preg_match('~^/(?:api/v1/)?designer/removed-backgrounds/[^/]+$~i', $path)) {
+            return true;
+        }
+
+        $isFirstPartyHost = preg_match('~(^|\.)(?:erryimprints|printecommerce)\.com\.au$~i', $parts['host']) ||
+            in_array(strtolower($parts['host']), ['localhost', '127.0.0.1'], true);
+        if (!$isFirstPartyHost || !str_ends_with(strtolower($path), '/designer/proxy-image')) {
+            return false;
+        }
+
+        parse_str((string) ($parts['query'] ?? ''), $query);
+        $storagePath = rawurldecode((string) ($query['path'] ?? ''));
+        return preg_match('~^/(?:api/v1/)?storage/|^/public/storage/~i', $storagePath) === 1;
     }
 
     /**

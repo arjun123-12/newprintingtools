@@ -15,6 +15,41 @@ export function isMagnificDownload(value: unknown): boolean {
     /^https:\/\/api\.magnific\.com\/v1\/ai\/beta\/images\/download\/[a-f\d-]{36}\/(?:high|low|preview)\.png(?:\?.*)?$/i.test(value);
 }
 
+/** True when an image URL is already backed by durable first-party/R2 storage. */
+export function isPersistedStorageImageUrl(value: unknown): value is string {
+  if (typeof value !== 'string' || !value.trim() || isDataOrBlobUrl(value)) return false;
+
+  const formatted = formatImageUrl(value);
+  try {
+    const parsed = new URL(formatted, `${BACKEND_BASE_URL}/`);
+    const backendOrigin = new URL(BACKEND_BASE_URL).origin;
+    const isFirstPartyHost = parsed.origin === backendOrigin ||
+      /(^|\.)(erryimprints|printecommerce)\.com\.au$/i.test(parsed.hostname) ||
+      parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    const isR2Host = parsed.hostname.endsWith('.r2.dev') ||
+      (!!R2_PUBLIC_URL && parsed.origin === new URL(R2_PUBLIC_URL).origin);
+
+    if (isR2Host) return true;
+    if (!isFirstPartyHost) return false;
+
+    if (/^\/(?:api\/v1\/)?storage\//i.test(parsed.pathname) ||
+        /^\/public\/storage\//i.test(parsed.pathname) ||
+        /^\/(?:api\/v1\/)?designer\/removed-backgrounds\/[^/]+$/i.test(parsed.pathname)) {
+      return true;
+    }
+
+    if (parsed.pathname.endsWith('/designer/proxy-image')) {
+      const path = parsed.searchParams.get('path') || '';
+      return /^\/(?:api\/v1\/)?storage\//i.test(path) ||
+        /^\/public\/storage\//i.test(path);
+    }
+  } catch {
+    return false;
+  }
+
+  return false;
+}
+
 // Legacy assets sometimes retained the generic response MIME. Preserve the bytes.
 export function normalizeEmbeddedImage(value: string): string {
   return value.replace(/^data:(?:application|binary)\/octet-stream;base64,(?=iVBORw0KGgo)/i, 'data:image/png;base64,')
