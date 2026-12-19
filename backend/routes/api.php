@@ -720,6 +720,8 @@ Route::middleware(['auth:sanctum', 'admin.access'])
 
         // Design templates (permission: templates)
         Route::middleware('permission:templates')->group(function () {
+            Route::post('/design-templates/generate', App\Http\Controllers\Api\V1\Admin\GenerateTemplateController::class)
+                ->middleware('throttle:5,1');
             Route::post('/design-templates/bulk-delete', [DesignTemplateController::class, 'bulkDestroy']);
             Route::get('/design-templates', [DesignTemplateController::class, 'index']);
             Route::post('/design-templates', [DesignTemplateController::class, 'store']);

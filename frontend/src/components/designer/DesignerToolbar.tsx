@@ -64,6 +64,7 @@ interface DesignerToolbarProps {
   onToggleGuides: () => void;
   onSave?: () => void;
   onSaveAsTemplate?: () => void;
+  onGenerateTemplateWithAI?: () => void;
   onSaveVersion?: () => void;
   onOpenPreview?: () => void;
   onOpenCustomSize?: () => void;
@@ -104,6 +105,7 @@ export const DesignerToolbar: React.FC<DesignerToolbarProps> = ({
   onToggleGuides,
   onSave,
   onSaveAsTemplate,
+  onGenerateTemplateWithAI,
   onSaveVersion,
   onOpenPreview,
   onOpenCustomSize,
@@ -455,6 +457,19 @@ export const DesignerToolbar: React.FC<DesignerToolbarProps> = ({
               }`}
           >
             <Sliders className="w-4 h-4" />
+          </button>
+        )}
+
+        {/* Save As Template Button */}
+        {isAdminTemplateMode && onGenerateTemplateWithAI && (
+          <button
+            type="button"
+            onClick={onGenerateTemplateWithAI}
+            title="Generate an editable template layout with AI"
+            className="flex items-center gap-1.5 px-2 2xl:px-3 py-1.5 rounded-lg border border-violet-200 bg-violet-50 text-violet-700 hover:bg-violet-100 text-xs font-bold shadow-xs transition"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span className="hidden 2xl:inline">AI Template</span>
           </button>
         )}
 

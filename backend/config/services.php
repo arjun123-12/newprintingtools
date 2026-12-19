@@ -35,6 +35,9 @@ return [
     'openai' => [
         'api_key' => env('OPENAI_API_KEY'),
         'model' => env('OPENAI_MODEL', 'gpt-4o-mini'),
+        'template_model' => env('OPENAI_TEMPLATE_MODEL', env('OPENAI_MODEL', 'gpt-4o-mini')),
+        'image_model' => env('OPENAI_IMAGE_MODEL', 'gpt-image-2.5-flare'),
+        'image_timeout' => env('OPENAI_IMAGE_TIMEOUT', 180),
         'base_url' => env('OPENAI_BASE_URL', 'https://api.openai.com/v1'),
         'timeout' => env('OPENAI_TIMEOUT', 30),
     ],

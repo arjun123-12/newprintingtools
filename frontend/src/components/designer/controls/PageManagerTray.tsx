@@ -277,11 +277,12 @@ export const PageManagerTray: React.FC<PageManagerTrayProps> = ({
             type="button"
             disabled={disabled}
             onClick={onAddPage}
-            aria-label="Add page"
-            title="Add a new blank page"
-            className="flex h-[54px] w-12 shrink-0 items-center justify-center rounded-lg border border-dashed border-slate-300 text-slate-600 transition-colors hover:border-violet-400 hover:bg-violet-50 hover:text-violet-700"
+            aria-label={displayPages.length === 1 ? 'Add back side' : 'Add page'}
+            title={displayPages.length === 1 ? 'Add a blank back side' : 'Add a new blank page'}
+            className="flex h-[54px] w-[88px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg border border-dashed border-slate-300 text-slate-600 transition-colors hover:border-violet-400 hover:bg-violet-50 hover:text-violet-700 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Plus aria-hidden="true" className="h-4 w-4" />
+            <span className="text-[10px] font-semibold">{displayPages.length === 1 ? 'Add Back' : 'Add Page'}</span>
           </button>
         )}
       </div>

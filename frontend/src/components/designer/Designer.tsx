@@ -39,6 +39,7 @@ import {
 import { PreflightReport } from './utils/preflightCheck';
 import { FloatingDrawToolbar } from './toolbar/FloatingDrawToolbar';
 import { PageManagerTray, PageData } from './controls/PageManagerTray';
+import { AITemplatePromptModal } from './controls/AITemplatePromptModal';
 
 const ArtworkPreviewModal = dynamic(
   () => import('./controls/ArtworkPreviewModal').then((m) => m.ArtworkPreviewModal),
@@ -63,6 +64,7 @@ const TemplatePreviewDrawer = dynamic(
 import {
   updateTemplateDesign,
 } from '@/services/designTemplateService';
+import { AiTemplateChatMessage, AiTemplateLayout, generateAiTemplate } from '@/services/aiTemplateService';
 import { useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/services/api/client';
 import { formatImageUrl, isMagnificDownload, isPersistedStorageImageUrl, isR2ImageUrl, normalizeEmbeddedImage, urlToSafeDataUrl } from '@/utils/imageUrl';
@@ -394,6 +396,7 @@ export default function Designer({
     thumbnail: string | null;
   } | null>(null);
   const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
+  const [isAiTemplateModalOpen, setIsAiTemplateModalOpen] = useState(false);
   const [previewThumbnailUrl, setPreviewThumbnailUrl] = useState<string | null>(null);
   const [isAutoFit, setIsAutoFit] = useState<boolean>(true);
   const [canUndo, setCanUndo] = useState<boolean>(false);
@@ -1584,6 +1587,219 @@ export default function Designer({
     if (publish) adminTemplateActiveRef.current = true;
   }, [canvasManager, templateId, productId, uploadBase64ImagesInCanvas, uploadBase64ImagesInPages, getCurrentPagesState, activePageIndex, printSides]);
 
+  const handleGenerateTemplateWithAI = useCallback(async (
+    messages: AiTemplateChatMessage[],
+    currentLayout: AiTemplateLayout | null,
+  ) => {
+    const manager = canvasManagerRef.current;
+    const fabricCanvas = manager?.getCanvas();
+    if (!manager || !fabricCanvas) throw new Error('Canvas is not ready.');
+
+    const currentSettings = documentSettingsRef.current;
+    const unit = String(currentSettings.unit || 'mm').toLowerCase();
+    const unitToMm = unit === 'in' || unit === 'inch' || unit === 'inches'
+      ? 25.4
+      : unit === 'cm' || unit === 'centimeter' || unit === 'centimeters'
+        ? 10
+        : 1;
+    const generatedResult = await generateAiTemplate({
+      messages: messages.slice(-20),
+      current_layout: currentLayout,
+      name: designNameRef.current,
+      width_mm: currentSettings.width * unitToMm,
+      height_mm: currentSettings.height * unitToMm,
+    });
+    const generated = generatedResult.layout;
+
+    const canvasWidth = Number(fabricCanvas.getWidth?.()) || dimensionsRef.current.widthPx;
+    const canvasHeight = Number(fabricCanvas.getHeight?.()) || dimensionsRef.current.heightPx;
+    const pxPerMm = (currentSettings.dpi || 300) / 25.4;
+    const shapeObjects: Record<string, any>[] = [];
+    const textObjects: Record<string, any>[] = [];
+    const generatedImages: Array<{ url: string; left: number; top: number; width: number; height: number; name: string }> = [];
+    const placedTextBounds: Array<{ left: number; top: number; width: number; height: number }> = [];
+    const idPrefix = `ai_${Date.now()}`;
+    const safeMarginX = canvasWidth * 0.04;
+    const safeMarginY = canvasHeight * 0.04;
+    const textGap = Math.max(8, Math.min(canvasWidth, canvasHeight) * 0.012);
+    const maxFontPx = Math.min(canvasWidth, canvasHeight) * 0.14;
+
+    generated.elements.forEach((element, index) => {
+      let left = Math.max(safeMarginX, Math.min(canvasWidth - safeMarginX, canvasWidth * element.x / 100));
+      let top = Math.max(safeMarginY, Math.min(canvasHeight - safeMarginY, canvasHeight * element.y / 100));
+      let width = Math.max(1, Math.min(canvasWidth - safeMarginX - left, canvasWidth * element.width / 100));
+      let height = Math.max(1, Math.min(canvasHeight - safeMarginY - top, canvasHeight * element.height / 100));
+      const largeSolidPanel = element.type === 'rectangle'
+        && (width * height) > canvasWidth * canvasHeight * 0.28
+        && element.fill.toLowerCase() !== generated.background.toLowerCase();
+      const fill = element.type === 'image_placeholder' || largeSolidPanel
+        ? generated.background
+        : element.fill;
+      const stroke = element.type === 'image_placeholder'
+        ? (element.stroke || '#64748b')
+        : largeSolidPanel
+          ? (element.stroke || element.fill)
+          : (element.stroke || null);
+      const common = {
+        left,
+        top,
+        width,
+        height,
+        fill,
+        stroke,
+        strokeWidth: largeSolidPanel ? Math.max(1, Math.min(element.stroke_width || 1, 2)) : element.stroke_width,
+        opacity: 1,
+        selectable: true,
+        evented: true,
+        visible: true,
+        originX: 'left',
+        originY: 'top',
+        id: `${idPrefix}_${index}`,
+        name: `AI element ${index + 1}`,
+      };
+
+      if (element.type === 'image_placeholder') {
+        if (element.generated_image_url) {
+          generatedImages.push({
+            url: element.generated_image_url,
+            left,
+            top,
+            width,
+            height,
+            name: element.text.trim() || 'AI generated image',
+          });
+        }
+        // These are image slots from the AI layout schema. Never leave fake
+        // placeholder boxes on the canvas when an image was not requested.
+        return;
+      }
+
+      if (element.type === 'text') {
+        const text = element.text.trim();
+        if (!text) return;
+
+        let fontSize = Math.max(12, Math.min(maxFontPx, Math.round(element.font_size_mm * pxPerMm)));
+        const availableHeight = Math.max(18, Math.min(height, canvasHeight * 0.2));
+        const charsPerLine = Math.max(1, Math.floor(width / (fontSize * 0.54)));
+        const lineCount = Math.max(1, Math.ceil(text.length / charsPerLine));
+        let textHeight = lineCount * fontSize * 1.2;
+        if (textHeight > availableHeight) {
+          fontSize = Math.max(12, Math.floor(fontSize * availableHeight / textHeight * 0.92));
+          const fittedCharsPerLine = Math.max(1, Math.floor(width / (fontSize * 0.54)));
+          textHeight = Math.max(fontSize * 1.2, Math.ceil(text.length / fittedCharsPerLine) * fontSize * 1.2);
+        }
+        textHeight = Math.min(Math.max(fontSize * 1.2, textHeight), canvasHeight * 0.2);
+
+        // Keep the AI's preferred position where it fits; move colliding text boxes
+        // into the next free vertical slot and shrink only as a last resort.
+        let attempts = 0;
+        while (attempts < placedTextBounds.length + 2) {
+          const collision = placedTextBounds.find((box) =>
+            left < box.left + box.width + textGap
+            && left + width + textGap > box.left
+            && top < box.top + box.height + textGap
+            && top + textHeight + textGap > box.top
+          );
+          if (!collision) break;
+          const nextTop = collision.top + collision.height + textGap;
+          if (nextTop + textHeight <= canvasHeight - safeMarginY) {
+            top = nextTop;
+          } else {
+            top = safeMarginY;
+            left = collision.left + collision.width + textGap;
+            if (left + width > canvasWidth - safeMarginX) {
+              left = safeMarginX;
+              top = Math.max(...placedTextBounds.map((box) => box.top + box.height + textGap), safeMarginY);
+            }
+          }
+          attempts += 1;
+        }
+
+        placedTextBounds.push({ left, top, width, height: textHeight });
+        textObjects.push({
+          ...common,
+          left,
+          top,
+          height: textHeight,
+          type: 'Textbox',
+          text,
+          fontFamily: element.font_family,
+          fontSize,
+          fontWeight: element.font_weight,
+          textAlign: element.align,
+          lineHeight: 1.15,
+        });
+        return;
+      }
+
+      if (element.type === 'ellipse') {
+        shapeObjects.push({ ...common, type: 'Ellipse', rx: width / 2, ry: height / 2 });
+        return;
+      }
+
+      const radius = Math.min(width, height) * Math.min(element.radius, 25) / 100;
+      shapeObjects.push({
+        ...common,
+        type: 'Rect',
+        rx: radius,
+        ry: radius,
+      });
+    });
+
+    const canvasJson = {
+      version: '7.4.0',
+      background: generated.background,
+      objects: [...shapeObjects, ...textObjects],
+    };
+    await manager.loadTemplate({ canvas_json: canvasJson, backgroundColor: generated.background } as any);
+    for (const image of generatedImages) {
+      const placed = await manager.addImageFromUrl(image.url, {
+        name: image.name,
+        provider: 'openai',
+      } as any, {
+        left: image.left,
+        top: image.top,
+        preserveOriginalSize: true,
+        skipFrameSlotting: true,
+      } as any);
+      if (placed) {
+        const imageWidth = placed.width || 1;
+        const imageHeight = placed.height || 1;
+        const scale = Math.min(image.width / imageWidth, image.height / imageHeight);
+        placed.set({
+          left: image.left + (image.width - imageWidth * scale) / 2,
+          top: image.top + (image.height - imageHeight * scale) / 2,
+          scaleX: scale,
+          scaleY: scale,
+          name: image.name,
+        });
+        placed.setCoords();
+      }
+    }
+    for (const object of fabricCanvas.getObjects()) {
+      if (object.type === 'Textbox' || object.type === 'IText' || object.type === 'Text') {
+        fabricCanvas.bringObjectToFront(object);
+      }
+    }
+    fabricCanvas.requestRenderAll();
+    const updatedCanvasJson = manager.getSerializableJson();
+    const pageIndex = activePageIndexRef.current;
+    const nextPages = [...pagesRef.current];
+    if (nextPages[pageIndex]) {
+      nextPages[pageIndex] = { ...nextPages[pageIndex], canvasJson: updatedCanvasJson, thumbnail: null };
+    } else {
+      nextPages[pageIndex] = { id: `page-ai-${Date.now()}`, canvasJson: updatedCanvasJson, thumbnail: null };
+    }
+    pagesRef.current = nextPages;
+    setPages(nextPages);
+    setSelected(null);
+    setSaveError(null);
+    setSaveStatus('unsaved');
+    setTemplateSavedMsg('AI layout created. Review it, then save the template.');
+    setTimeout(() => setTemplateSavedMsg(null), 5000);
+    return generatedResult;
+  }, []);
+
   const handleSaveDraft = useCallback(async (forCart = false): Promise<void> => {
     if (artworkIdProp && readyArtworkIdRef.current !== artworkIdProp) {
       if (forCart) throw new Error('Wait for your saved artwork to finish loading.');
@@ -2764,7 +2980,6 @@ export default function Designer({
           canvas_json: firstPage.canvasJson,
           backgroundColor: templateArtworkConfig.backgroundColor,
         } as any);
-
         // Generate first page thumbnail immediately
         const frontThumb = await canvasManagerRef.current.getPageThumbnail();
         if (frontThumb) {
@@ -3290,6 +3505,7 @@ export default function Designer({
         onToggleGuides={handleToggleGuides}
         onSave={handleSaveDraft}
         onSaveAsTemplate={handleSaveAsTemplate}
+        onGenerateTemplateWithAI={() => setIsAiTemplateModalOpen(true)}
         onSaveVersion={handleSaveVersion}
         onOpenPreview={() => setIsPreviewOpen(true)}
         onOpenCustomSize={() => setIsCustomSizeOpen(true)}
@@ -3311,6 +3527,12 @@ export default function Designer({
             'admin-template'
             : false)
         }
+      />
+
+      <AITemplatePromptModal
+        isOpen={isAiTemplateModalOpen}
+        onClose={() => setIsAiTemplateModalOpen(false)}
+        onGenerate={handleGenerateTemplateWithAI}
       />
 
       {/* Template Saved Toast Notification */}
