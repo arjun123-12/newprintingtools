@@ -849,7 +849,7 @@ export const ElementsPanel: React.FC<ElementsPanelProps> = ({ canvasManager, onS
     }
   };
 
-  const renderShapeCard = (shape: DesignAsset, compact = true) => {
+  const renderShapeCard = (shape: DesignAsset, compact = true, large = false) => {
     const rawThumb =
       shape.thumbnail_url ||
       (shape as any).asset_thumbnail_url ||
@@ -870,7 +870,7 @@ export const ElementsPanel: React.FC<ElementsPanelProps> = ({ canvasManager, onS
         title={`Click to add or drag onto canvas (${shape.name})`}
         className={`${compact ? 'w-[72px] shrink-0' : 'w-full'} group text-left cursor-grab active:cursor-grabbing select-none disabled:cursor-wait disabled:opacity-60`}
       >
-        <span className="relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-xl border border-gray-100 bg-gray-50/80 p-1.5 transition-all duration-200 group-hover:scale-105 group-hover:border-purple-300 group-hover:bg-purple-50 group-hover:shadow-sm group-focus-visible:ring-2 group-focus-visible:ring-purple-500">
+        <span className={`relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-xl border border-gray-100 bg-gray-50/80 ${large ? 'p-1' : 'p-1.5'} transition-all duration-200 group-hover:scale-105 group-hover:border-purple-300 group-hover:bg-purple-50 group-hover:shadow-sm group-focus-visible:ring-2 group-focus-visible:ring-purple-500`}>
           {thumbSrc ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
@@ -881,7 +881,7 @@ export const ElementsPanel: React.FC<ElementsPanelProps> = ({ canvasManager, onS
               className="h-full w-full object-contain pointer-events-none"
             />
           ) : (
-            <Shapes className="h-7 w-7 text-[#f4b400]" />
+            <Shapes className={`${large ? 'h-9 w-9' : 'h-7 w-7'} text-[#f4b400]`} />
           )}
           {isInsertingCurrent && (
             <span className="absolute inset-0 flex items-center justify-center bg-white/75 rounded-xl">
@@ -1032,9 +1032,9 @@ export const ElementsPanel: React.FC<ElementsPanelProps> = ({ canvasManager, onS
                 {activeExpandedShapeSection.assets.length}
               </span>
             </div>
-            <div className="grid grid-cols-4 content-start gap-x-2 gap-y-3 overflow-y-auto px-4 pb-4 custom-scrollbar">
+            <div className="grid grid-cols-3 content-start gap-x-3 gap-y-3 overflow-y-auto px-4 pb-4 custom-scrollbar">
               {visibleExpandedShapeAssets.map((shape: DesignAsset) =>
-                renderShapeCard(shape, false)
+                renderShapeCard(shape, false, true)
               )}
             </div>
             {expandedShapePageCount > 1 && (

@@ -279,8 +279,14 @@ export const ContextualToolbar: React.FC<ContextualToolbarProps> = ({
     e.stopPropagation();
 
     isDraggingRef.current = true;
-    const currentX = position?.x ?? (toolbarRef.current?.offsetLeft || 16);
-    const currentY = position?.y ?? (toolbarRef.current?.offsetTop || 12);
+    const toolbarRect = toolbarRef.current?.getBoundingClientRect();
+    const parentRect = toolbarRef.current?.parentElement?.getBoundingClientRect();
+    const currentX = position?.x ?? (
+      toolbarRect && parentRect ? toolbarRect.left - parentRect.left : 16
+    );
+    const currentY = position?.y ?? (
+      toolbarRect && parentRect ? toolbarRect.top - parentRect.top : 12
+    );
 
     dragStartRef.current = {
       startX: e.clientX,
@@ -586,7 +592,7 @@ export const ContextualToolbar: React.FC<ContextualToolbarProps> = ({
           ? { left: `${position.x}px`, top: `${position.y}px` }
           : undefined
       }
-      className={`absolute ${position ? '' : 'top-3 left-4'} z-40 flex items-center bg-white shadow-sm border border-slate-200 text-gray-700 animate-in fade-in duration-150 select-none max-w-[95vw] overflow-visible ${isCanvasBackgroundActive ? 'gap-1 rounded-lg p-1' : 'gap-2 rounded-xl px-2 py-1.5'}`}
+      className={`absolute ${position ? '' : 'top-3 left-1/2 -translate-x-1/2'} z-40 flex items-center bg-white shadow-sm border border-slate-200 text-gray-700 animate-in fade-in duration-150 select-none max-w-[95vw] overflow-visible ${isCanvasBackgroundActive ? 'gap-1 rounded-lg p-1' : 'gap-2 rounded-xl px-2 py-1.5'}`}
     >
       {/* Drag Grip Handle - user can adjust toolbar to any side */}
       <div
