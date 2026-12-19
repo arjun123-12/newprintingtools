@@ -1420,7 +1420,7 @@ export function DesignerCanvas({
         }}
       >
         <div className="flex min-h-full w-max min-w-full items-start justify-center px-4 pb-4 pt-4">
-          <div className="relative shrink-0">
+          <div className="relative my-auto shrink-0">
             <div
               ref={paperRef}
               style={{
