@@ -234,6 +234,7 @@ export type BackgroundEventCallback = (settings: BackgroundSettings) => void;
 
 export interface AddTextOptions {
   text?: string;
+  startEditing?: boolean;
   fontSize?: number;
   /** Canva-style typographic size, converted using the artwork DPI. */
   fontSizePt?: number;
@@ -11205,7 +11206,7 @@ export class CanvasManager {
       ? (options.fontSizePt * artworkDpi) / 72
       : options?.fontSize || 36;
 
-    const text = new Textbox(options?.text || 'Add text here', {
+    const text = new Textbox(options?.text ?? 'Add text here', {
       left: 0,
       top: 0,
       width: textWidth,
@@ -11310,6 +11311,10 @@ export class CanvasManager {
     }
 
     this.canvas.setActiveObject(text);
+    if (options?.startEditing) {
+      text.enterEditing();
+      text.selectAll();
+    }
     this.canvas.requestRenderAll();
     this.notifyChange();
     this.notifySelection();

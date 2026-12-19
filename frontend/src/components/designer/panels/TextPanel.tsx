@@ -426,7 +426,8 @@ export const TextPanel: React.FC<TextPanelProps> = ({
       if (fontUrl) await loadCustomFont(font.name, fontUrl);
       else await loadFont(font);
       await canvasManager.addText({
-        text: 'Add a heading',
+        text: '',
+        startEditing: true,
         fontFamily: font.family,
         fontSize: getProductRelativeTextSize(),
         width: getProductRelativeTextWidth(),
@@ -496,9 +497,9 @@ export const TextPanel: React.FC<TextPanelProps> = ({
 
     const activeText = getActiveTextObject();
     const styles = {
-      heading: { text: 'Add a heading', fontSize: 32, fontWeight: 'bold', name: 'Heading' },
-      subheading: { text: 'Add a subheading', fontSize: 24, fontWeight: 600, name: 'Subheading' },
-      body: { text: 'Add body text', fontSize: 16, fontWeight: 'normal', name: 'Body Text' },
+      heading: { text: '', startEditing: true, fontSize: 32, fontWeight: 'bold', name: 'Heading' },
+      subheading: { text: '', startEditing: true, fontSize: 24, fontWeight: 600, name: 'Subheading' },
+      body: { text: '', startEditing: true, fontSize: 16, fontWeight: 'normal', name: 'Body Text' },
     };
     const style = styles[textKind];
     if (isTextSelected && activeText) {
@@ -533,6 +534,24 @@ export const TextPanel: React.FC<TextPanelProps> = ({
         <button type="button" onClick={() => setActiveTab('font')} className={`flex-1 border-b-2 py-3 text-sm font-semibold transition ${activeTab === 'font' ? 'border-purple-600 text-gray-900' : 'border-transparent text-gray-500 hover:text-gray-800'}`}>Font</button>
         <button type="button" onClick={() => setActiveTab('styles')} className={`flex-1 border-b-2 py-3 text-sm font-semibold transition ${activeTab === 'styles' ? 'border-purple-600 text-gray-900' : 'border-transparent text-gray-500 hover:text-gray-800'}`}>Text styles</button>
       </div>
+
+      <button
+        type="button"
+        onClick={() => void canvasManager?.addText({
+          text: '',
+          startEditing: true,
+          fontFamily: 'Inter',
+          fontSize: getProductRelativeTextSize(),
+          width: getProductRelativeTextWidth(),
+          fill: newTextColor,
+          name: 'Text',
+        })}
+        disabled={!canvasManager}
+        className="flex w-full items-center justify-center gap-2 rounded-xl bg-violet-600 px-4 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        <Type className="h-4 w-4" />
+        Add blank text
+      </button>
 
       {activeTab === 'font' ? (
         <div className="space-y-4">
