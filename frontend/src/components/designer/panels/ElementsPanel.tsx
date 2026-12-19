@@ -587,7 +587,7 @@ export const ElementsPanel: React.FC<ElementsPanelProps> = ({ canvasManager, onS
           await canvasManager.addImageFromUrl(
             formatImageUrl(renderUrl),
             { ...metadata } as any,
-            { skipFrameSlotting: true, fitToArtworkInsetMm: 20 }
+            { skipFrameSlotting: true, fitToArtworkInsetMm: 12 }
           );
         }
 
@@ -638,7 +638,7 @@ export const ElementsPanel: React.FC<ElementsPanelProps> = ({ canvasManager, onS
           await canvasManager.addImageFromUrl(
             stableUrl,
             metadata,
-            { skipFrameSlotting: true, fitToArtworkInsetMm: 20 }
+            { skipFrameSlotting: true, fitToArtworkInsetMm: 12 }
           );
         }
 
@@ -868,9 +868,9 @@ export const ElementsPanel: React.FC<ElementsPanelProps> = ({ canvasManager, onS
         onClick={() => void handleUseShapeAsset(shape)}
         disabled={Boolean(isInserting)}
         title={`Click to add or drag onto canvas (${shape.name})`}
-        className={`${compact ? 'w-[64px] shrink-0' : 'w-full'} group text-left cursor-grab active:cursor-grabbing select-none disabled:cursor-wait disabled:opacity-60`}
+        className={`${compact ? 'w-[72px] shrink-0' : 'w-full'} group text-left cursor-grab active:cursor-grabbing select-none disabled:cursor-wait disabled:opacity-60`}
       >
-        <span className="relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-xl border border-gray-100 bg-gray-50/80 p-2 transition-all duration-200 group-hover:scale-105 group-hover:border-purple-300 group-hover:bg-purple-50 group-hover:shadow-sm group-focus-visible:ring-2 group-focus-visible:ring-purple-500">
+        <span className="relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-xl border border-gray-100 bg-gray-50/80 p-1.5 transition-all duration-200 group-hover:scale-105 group-hover:border-purple-300 group-hover:bg-purple-50 group-hover:shadow-sm group-focus-visible:ring-2 group-focus-visible:ring-purple-500">
           {thumbSrc ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
@@ -913,7 +913,7 @@ export const ElementsPanel: React.FC<ElementsPanelProps> = ({ canvasManager, onS
         onClick={() => void handleUseAsset(asset)}
         disabled={Boolean(isInserting)}
         title={`Click to add or drag onto canvas (${asset.title})`}
-        className="w-[64px] shrink-0 group text-left cursor-grab active:cursor-grabbing select-none disabled:cursor-wait disabled:opacity-60"
+        className="w-[72px] shrink-0 group text-left cursor-grab active:cursor-grabbing select-none disabled:cursor-wait disabled:opacity-60"
       >
         <span className="relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-xl border border-gray-100 bg-gray-50/80 p-1.5 transition-all duration-200 group-hover:scale-105 group-hover:border-purple-300 group-hover:bg-purple-50 group-hover:shadow-sm">
           {!isThumbBroken && thumbSrc ? (

@@ -1204,7 +1204,7 @@ export function DesignerCanvas({
           left: pointer?.x,
           top: pointer?.y,
           skipFrameSlotting: true,
-          fitToArtworkInsetMm: 20,
+          fitToArtworkInsetMm: 12,
         }
       );
 

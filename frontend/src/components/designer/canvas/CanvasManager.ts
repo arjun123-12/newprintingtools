@@ -13388,8 +13388,8 @@ export class CanvasManager {
 
         const canvasW = this.dimensions.widthPx || 1063;
         const canvasH = this.dimensions.heightPx || 591;
-        const maxW = Math.min(canvasW * 0.6, 500);
-        const maxH = Math.min(canvasH * 0.6, 400);
+        const maxW = Math.min(canvasW * 0.68, 560);
+        const maxH = Math.min(canvasH * 0.68, 450);
 
         const natW = obj.width || 100;
         const natH = obj.height || 100;
@@ -13571,6 +13571,7 @@ export class CanvasManager {
         left: metadata.left,
         top: metadata.top,
         skipFrameSlotting: true,
+        fitToArtworkInsetMm: 12,
       });
     }
 
@@ -13594,8 +13595,8 @@ export class CanvasManager {
       const naturalW = Math.max(visibleBounds.width || Number(shape.width) || 1, 1);
       const naturalH = Math.max(visibleBounds.height || Number(shape.height) || 1, 1);
 
-      const maxW = Math.min(canvasW * 0.32, 300);
-      const maxH = Math.min(canvasH * 0.45, 300);
+      const maxW = Math.min(canvasW * 0.42, 420);
+      const maxH = Math.min(canvasH * 0.58, 420);
 
       const uniformScale = Math.min(
         maxW / naturalW,
