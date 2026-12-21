@@ -736,11 +736,7 @@ class TemplateImageService
                 $extracted = $this->extractStorageKeyFromReference($value);
                 if ($extracted !== null) {
                     $disk = $this->objectStorage->resolveReadableDisk($nodeDisk, $extracted['key'], !$this->isPrivateKey($extracted['key']));
-                    // Canvas uploads are private by default on both local and
-                    // R2 storage. Return a short-lived URL only to an
-                    // authenticated template editor; keep the durable key in
-                    // the database JSON.
-                    if ($this->isPrivateKey($extracted['key']) && $authorizePrivate) {
+                    if ($disk === ObjectStorageService::DISK_R2_PRIVATE && $authorizePrivate) {
                         $signed = $this->resolveUrlForObject($disk, $extracted['key'], true, $ttlMinutes);
                         if ($signed !== null) {
                             $node[$key] = $signed;
@@ -765,7 +761,7 @@ class TemplateImageService
             return null;
         }
 
-        if ($this->isPrivateKey($key)) {
+        if ($disk === ObjectStorageService::DISK_R2_PRIVATE) {
             if (!$authorizePrivate) {
                 return null;
             }

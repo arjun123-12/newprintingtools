@@ -185,25 +185,18 @@ class FreepikDownloadService
         $objectStorage = app(ObjectStorageService::class);
         $templateImages = app(TemplateImageService::class);
         $isPrivate = $visibility === StorageObject::VISIBILITY_PRIVATE;
-        if ($isPrivate && (!$userId || $userId < 1)) {
-            throw new RuntimeException(
-                'Authentication is required to store a private image.',
-                401
-            );
-        }
-
         $targetDisk = $isPrivate ? $objectStorage->privateDisk() : $objectStorage->publicDisk();
         $targetCategory = $isPrivate
             ? ObjectStorageService::CATEGORY_CANVAS_IMAGE
             : ObjectStorageService::CATEGORY_DESIGNER_ASSET;
         $inputUrlHash = hash('sha256', $imageUrl);
 
-        if (!$forceRefresh && ($cached = $this->findVerifiedRemovedBackground($inputUrlHash, $targetDisk, $templateImages, $imageUrl, $userId))) {
+        if (!$forceRefresh && ($cached = $this->findVerifiedRemovedBackground($inputUrlHash, $targetDisk, $templateImages, $imageUrl))) {
             return $cached;
         }
 
         $execute = function () use ($imageUrl, $apiKey, $apiUrl, $isPrivate, $targetDisk, $targetCategory, $inputUrlHash, $forceRefresh, $userId, $templateImages): array {
-            if (!$forceRefresh && ($cached = $this->findVerifiedRemovedBackground($inputUrlHash, $targetDisk, $templateImages, $imageUrl, $userId))) {
+            if (!$forceRefresh && ($cached = $this->findVerifiedRemovedBackground($inputUrlHash, $targetDisk, $templateImages, $imageUrl))) {
                 return $cached;
             }
 
@@ -294,11 +287,7 @@ class FreepikDownloadService
                 ],
                 category: $targetCategory,
                 userId: $userId,
-                deterministicFilename: $magnificId
-                    ? ($isPrivate
-                        ? "magnific-{$magnificId}-user-{$userId}.png"
-                        : "magnific-{$magnificId}.png")
-                    : null
+                deterministicFilename: $magnificId ? "magnific-{$magnificId}.png" : null
             );
 
             return [
@@ -335,22 +324,15 @@ class FreepikDownloadService
         string $inputUrlHash,
         string $targetDisk,
         TemplateImageService $templateImages,
-        string $originalImageUrl,
-        ?int $userId
+        string $originalImageUrl
     ): ?array {
-        $query = StorageObject::query()
+        $existing = StorageObject::query()
             ->where('disk', $targetDisk)
             ->where('status', StorageObject::STATUS_STORED)
             ->where('metadata->processing_type', 'remove_background')
-            ->where('metadata->input_url_hash', $inputUrlHash);
-
-        // Private results can be reused only by their owner. Public results are
-        // intentionally shared because their visibility is public by design.
-        if ($targetDisk === ObjectStorageService::DISK_R2_PRIVATE) {
-            $query->where('user_id', $userId);
-        }
-
-        $existing = $query->latest('uploaded_at')->first();
+            ->where('metadata->input_url_hash', $inputUrlHash)
+            ->latest('uploaded_at')
+            ->first();
 
         if (!$existing || !$templateImages->verifyStoredObjectOnDisk($existing->disk, $existing->object_key, $existing->size_bytes)) {
             return null;

@@ -45,7 +45,7 @@ class RemoveBackgroundController extends Controller
                 imageUrl: $imageUrl,
                 visibility: $visibility,
                 forceRefresh: (bool) ($validated['force_refresh'] ?? false),
-                userId: $request->user('sanctum')?->id ?? $request->user()?->id
+                userId: $request->user()?->id
             );
 
             $data = $this->normalizeResponseData($result);

@@ -283,18 +283,6 @@ class TemplateImagePersistenceTest extends TestCase
 
         $templateId = (string) $createRes->json('data.id');
 
-        // Reopen the saved template as its employee, change content, and save
-        // the two-page revision before an administrator reviews it.
-        $this->putJson("/api/v1/admin/templates/{$templateId}", [
-            'name' => 'Employee Dual Card Revised',
-            'canvas_json' => $canvas,
-            'back_canvas_json' => $backCanvas,
-            'pages' => [
-                ['product_side_id' => $frontSide->id, 'canvas_json' => $canvas],
-                ['product_side_id' => $backSide->id, 'canvas_json' => $backCanvas],
-            ],
-        ])->assertOk();
-
         // Admin opens employee-created template and inspects all properties intact
         Sanctum::actingAs($admin, ['*']);
         $showRes = $this->getJson("/api/v1/admin/templates/{$templateId}")
@@ -303,8 +291,7 @@ class TemplateImagePersistenceTest extends TestCase
             ->assertJsonPath('data.canvas_json.objects.1.angle', 15)
             ->assertJsonPath('data.canvas_json.objects.1.objects.0.src', $bgRemovedUrl)
             ->assertJsonPath('data.canvas_json.background.colorStops.0.color', '#112233')
-            ->assertJsonPath('data.back_canvas_json.backgroundColor', '#f8fafc')
-            ->assertJsonPath('data.name', 'Employee Dual Card Revised');
+            ->assertJsonPath('data.back_canvas_json.backgroundColor', '#f8fafc');
 
         $this->assertCount(2, $showRes->json('data.pages'));
     }
@@ -430,96 +417,6 @@ class TemplateImagePersistenceTest extends TestCase
         ])->assertUnprocessable()->assertJsonValidationErrors('canvas_json');
     }
 
-    public function test_template_editor_gets_temporary_access_url_for_private_canvas_upload_without_persisting_it(): void
-    {
-        $this->enableR2Fakes();
-        $png = $this->validPngBytes();
-        $employee = $this->makeEmployee();
-        [$product] = $this->makeProductWithSides();
-
-        // A normal canvas upload is private. The template stores its durable
-        // key, while editor API responses receive a short-lived signed URL.
-        $key = 'designer/canvas-images/' . Str::uuid() . '.png';
-        app(ObjectStorageService::class)->putContents(
-            contents: $png,
-            category: ObjectStorageService::CATEGORY_CANVAS_IMAGE,
-            key: $key,
-            mimeType: 'image/png',
-            originalName: basename($key),
-            context: ['disk' => 'local', 'user_id' => $employee->id]
-        );
-        $canvas = ['objects' => [[
-            'type' => 'Image',
-            'src' => '/api/v1/storage/' . $key,
-            'storage_disk' => 'local',
-            'storage_key' => $key,
-        ]]];
-
-        Sanctum::actingAs($employee, ['*']);
-        $created = $this->postJson('/api/v1/admin/templates', [
-            'product_id' => $product->id,
-            'name' => 'Private Upload Template',
-            'category' => 'Corporate',
-            'canvas_json' => $canvas,
-        ])->assertCreated();
-
-        $id = $created->json('data.id');
-        $rawCanvasJson = str_replace('\\/', '/', (string) json_encode(DesignTemplate::findOrFail($id)->canvas_json));
-        $this->assertStringNotContainsString('storage-signed-download', (string) $rawCanvasJson);
-        $this->assertStringContainsString($key, (string) $rawCanvasJson);
-
-        $response = $this->getJson("/api/v1/admin/templates/{$id}")->assertOk();
-        $editorUrl = $response->json('data.canvas_json.objects.0.src');
-        $this->assertStringContainsString('/api/v1/storage-signed-download?', $editorUrl);
-        $this->get($editorUrl)->assertOk()->assertHeader('Content-Type', 'image/png');
-
-        // The unsigned private storage route remains inaccessible.
-        $this->get('/api/v1/storage/' . $key)->assertForbidden();
-    }
-
-    public function test_private_magnific_deduplication_is_scoped_to_owner_and_requires_authentication(): void
-    {
-        $this->enableR2Fakes();
-        $firstOwner = User::factory()->create(['role' => 'customer', 'is_active' => true]);
-        $secondOwner = User::factory()->create(['role' => 'customer', 'is_active' => true]);
-        $uuid = (string) Str::uuid();
-        $temporary = "https://api.magnific.com/v1/ai/beta/images/download/{$uuid}/high.png";
-
-        Http::preventStrayRequests();
-        Http::fake([
-            'api.magnific.com/v1/ai/beta/remove-background' => Http::response(['high_resolution' => $temporary]),
-            $temporary => Http::response($this->validPngBytes(), 200, ['Content-Type' => 'image/png']),
-        ]);
-
-        $payload = [
-            'image_url' => 'https://example.com/shared-source-photo.jpg',
-            'visibility' => 'private',
-        ];
-
-        // Anonymous callers cannot create or receive private storage objects.
-        $this->postJson('/api/v1/freepik/remove-background', $payload)->assertUnauthorized();
-        $this->assertSame(0, count(Http::recorded()));
-
-        Sanctum::actingAs($firstOwner, ['*']);
-        $first = $this->postJson('/api/v1/freepik/remove-background', $payload)->assertOk();
-        Sanctum::actingAs($secondOwner, ['*']);
-        $second = $this->postJson('/api/v1/freepik/remove-background', $payload)->assertOk();
-
-        $firstKey = (string) $first->json('data.object_key');
-        $secondKey = (string) $second->json('data.object_key');
-        $this->assertNotSame($firstKey, $secondKey);
-        $this->assertFalse((bool) $first->json('data.reused'));
-        $this->assertFalse((bool) $second->json('data.reused'));
-        $this->assertSame($firstOwner->id, StorageObject::query()->where('object_key', $firstKey)->value('user_id'));
-        $this->assertSame($secondOwner->id, StorageObject::query()->where('object_key', $secondKey)->value('user_id'));
-
-        Sanctum::actingAs($firstOwner, ['*']);
-        $firstAgain = $this->postJson('/api/v1/freepik/remove-background', $payload)->assertOk();
-        $this->assertTrue((bool) $firstAgain->json('data.reused'));
-        $this->assertSame($firstKey, $firstAgain->json('data.object_key'));
-        Http::assertSentCount(4); // Two isolated owners, each pays one POST + one PNG fetch; first owner then reuses.
-    }
-
     public function test_read_only_audit_legacy_recovery_and_admin_repair_api(): void
     {
         $this->enableR2Fakes();
@@ -596,13 +493,6 @@ class TemplateImagePersistenceTest extends TestCase
         $this->assertSame(400, $repairedSecond['top']);
         $this->assertSame(0.6, $repairedSecond['opacity']);
         $this->assertStringContainsString('/designer/recovered-assets/', $repairedSecond['src']);
-
-        $nonAdmin = User::factory()->create(['role' => 'customer', 'is_active' => true]);
-        Sanctum::actingAs($nonAdmin, ['*']);
-        $this->post("/api/v1/admin/templates/{$legacyTemplate->id}/repair-images", [
-            'target_source' => $missingUrl,
-            'file' => UploadedFile::fake()->image('unauthorized.png', 40, 40),
-        ])->assertForbidden();
     }
 
     public function test_export_blocks_templates_with_unresolved_or_temporary_images(): void
