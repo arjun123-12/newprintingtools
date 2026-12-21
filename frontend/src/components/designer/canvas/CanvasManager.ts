@@ -77,6 +77,7 @@ import { installHollowTextRenderer } from './hollowTextRenderer';
 installHollowTextRenderer();
 import { CANVA_FRAME_PLACEHOLDER_SVG, FRAME_PRESETS } from '../data/framesData';
 import { POPULAR_FONTS, ensureFontLoaded, loadFont, loadCustomFont } from '../utils/fonts';
+import { designAssetService, type DesignAsset } from '@/services/designAssetService';
 import { calculateImageQuality, calculateFabricImageEffectiveDpi } from '../utils/imageQuality';
 import { runPreflightCheck, PreflightReport } from '../utils/preflightCheck';
 import { urlToSafeDataUrl, formatImageUrl, getProxiedImageUrl } from '@/utils/imageUrl';
@@ -86,6 +87,30 @@ import {
   ImportedPsdLayer,
   PsdImportOptions,
 } from '../services/psdImportService';
+
+let templateFontAssetsPromise: Promise<DesignAsset[]> | null = null;
+
+function getTemplateFontAssets(): Promise<DesignAsset[]> {
+  if (!templateFontAssetsPromise) {
+    templateFontAssetsPromise = (async () => {
+      const first = await designAssetService.getPublicAssets({
+        asset_type: 'text', font_files: 1, page: 1, per_page: 100,
+      });
+      const pages = await Promise.all(
+        Array.from({ length: Math.max(0, first.last_page - 1) }, (_, index) =>
+          designAssetService.getPublicAssets({
+            asset_type: 'text', font_files: 1, page: index + 2, per_page: 100,
+          })
+        )
+      );
+      return [...(first.data ?? []), ...pages.flatMap((page) => page.data ?? [])];
+    })().catch((error) => {
+      templateFontAssetsPromise = null;
+      throw error;
+    });
+  }
+  return templateFontAssetsPromise;
+}
 
 // Apply Canva-style selection frame, handles and silhouette shadow hook globally
 applyCanvaControlsGlobal();
@@ -3310,8 +3335,30 @@ export class CanvasManager {
     };
     visit(json);
 
-    await Promise.all([...fontSpecs.values()].map(async ({ family, weight, style, url }) => {
-      const cleanName = family.replace(/[\"']/g, '').split(',')[0].trim().toLowerCase();
+    const specs = [...fontSpecs.values()];
+    const normalizeFamily = (value: string) =>
+      value.replace(/[\"']/g, '').split(',')[0].trim().toLowerCase();
+    const customSpecs = specs.filter(({ family, url }) => {
+      if (url) return false;
+      const cleanName = normalizeFamily(family);
+      return !POPULAR_FONTS.some((item) =>
+        normalizeFamily(item.family) === cleanName || item.name.trim().toLowerCase() === cleanName
+      );
+    });
+    let uploadedFonts: DesignAsset[] = [];
+    if (customSpecs.length) {
+      try {
+        // The Text panel previously loaded these uploaded fonts as a side
+        // effect. Resolve them before canvas restore so opening the panel is
+        // no longer required to fix fallback-font layout.
+        uploadedFonts = await getTemplateFontAssets();
+      } catch (error) {
+        console.warn('Could not preload uploaded template fonts:', error);
+      }
+    }
+
+    await Promise.all(specs.map(async ({ family, weight, style, url }) => {
+      const cleanName = normalizeFamily(family);
       if (url) {
         await loadCustomFont(cleanName, url, weight, style);
       } else {
@@ -3319,8 +3366,29 @@ export class CanvasManager {
           item.family.replace(/[\"']/g, '').split(',')[0].trim().toLowerCase() === cleanName ||
           item.name.trim().toLowerCase() === cleanName
         );
-        if (font) await loadFont(font);
-        await ensureFontLoaded(family, weight, style);
+        if (font) {
+          await loadFont(font);
+        } else {
+          const uploaded = uploadedFonts.find((asset) => {
+            const config = asset.fabric_json || {};
+            const metadata = asset.metadata || {};
+            const assetFamily = String(
+              config.fontFamily || metadata.fontFamily || metadata.textStyle?.fontFamily || asset.name
+            );
+            return normalizeFamily(assetFamily) === cleanName;
+          });
+          const fontUrl = uploaded?.file_url || uploaded?.file_path;
+          if (fontUrl) {
+            await loadCustomFont(
+              cleanName,
+              getProxiedImageUrl(fontUrl) || formatImageUrl(fontUrl),
+              weight,
+              style
+            );
+          } else {
+            await ensureFontLoaded(family, weight, style);
+          }
+        }
       }
     }));
     if (typeof document !== 'undefined' && document.fonts) await document.fonts.ready;
