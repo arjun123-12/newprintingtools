@@ -16,7 +16,7 @@ type Invoice = {
 const money = (n: number) => 'A$' + n.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const date = (v: string) => !v ? '—' : isNaN(Date.parse(v)) ? v :
   new Date(v).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
-const contact = 'sales@erryimprints.com.au';
+const contact = 'info@erryimprints.com.au';
 
 export default function InvoicePage() {
   const { token } = useParams<{ token: string }>();
@@ -55,7 +55,7 @@ function InvoiceView({ path }: { path: string }) {
       }
     }
     line('ERRY IMPRINTS', 18);
-    line(contact + '    (08) 7226 5491');
+    line(contact);
     y += 6;
     line('Invoice ' + inv.number + (inv.paid ? '   PAID' : ''), 16);
     line('Issued ' + date(inv.issued) + '    Due ' + due);
@@ -70,15 +70,15 @@ function InvoiceView({ path }: { path: string }) {
     doc.save('Invoice-' + inv.number + '.pdf');
   }
 
-  return <main className="min-h-screen bg-[radial-gradient(ellipse_at_top_right,#fbcfe8,transparent_32%),linear-gradient(135deg,#fafaff,#e8edfa)] px-3 pb-12 text-sm text-slate-900 print:bg-white">
+  return <main className="min-h-screen bg-[radial-gradient(ellipse_at_top_right,#c9f4fb,transparent_32%),radial-gradient(ellipse_at_top_left,#fce7f3,transparent_28%),linear-gradient(135deg,#fafaff,#e8edfa)] px-3 pb-12 text-sm text-slate-900 print:bg-white">
     <div className="mx-auto max-w-6xl">
       <header className="flex flex-wrap items-center justify-between gap-3 py-6">
         <Image src="/assets/images/erry_imprints_logo.png" width={250} height={68} alt="Erry Imprints" className="h-auto w-56" />
-        <div className="flex flex-wrap gap-4 text-xs font-medium"><a href="tel:+61872265491">(08) 7226 5491</a><a href={'mailto:' + contact}>{contact}</a><Link href="/">www.erryimprints.com.au</Link></div>
+        <div className="flex flex-wrap gap-4 text-xs font-medium"><a href={'mailto:' + contact}>{contact}</a><Link href="/">www.erryimprints.com.au</Link></div>
       </header>
       <article className="space-y-6 rounded-2xl border border-slate-200 bg-white p-4 shadow-xl sm:p-8 print:border-0 print:p-0 print:shadow-none">
         <div className="flex flex-wrap items-center gap-4">
-          <FileText className="h-14 w-14 rounded-xl bg-pink-700 p-3 text-white" />
+          <FileText className="h-14 w-14 rounded-xl bg-slate-900 p-3 text-white" />
           <div><h1 className="mb-1 text-3xl font-bold">Invoice</h1>Invoice No. <strong className="rounded-full bg-slate-100 px-3 py-1">{inv.number}</strong></div>
           <strong className="ml-auto rounded-full bg-emerald-100 px-5 py-2 text-emerald-900">{inv.paid ? '✓ Paid' : !inv.due || inv.due === inv.issued ? 'Due on Receipt' : 'Due ' + due}</strong>
         </div>
@@ -88,7 +88,7 @@ function InvoiceView({ path }: { path: string }) {
         </div>
         <div className="overflow-x-auto rounded-xl border">
           <table className="w-full text-left text-xs sm:text-sm [&_td]:p-3 [&_th]:p-3">
-            <thead className="bg-pink-700 text-white print:text-black"><tr><th>#</th><th>Service date</th><th>Product / Service</th><th>Description</th><th>Qty</th><th className="text-right">Rate</th><th className="text-right">Amount</th></tr></thead>
+            <thead className="bg-slate-900 text-white print:text-black"><tr><th>#</th><th>Service date</th><th>Product / Service</th><th>Description</th><th>Qty</th><th className="text-right">Rate</th><th className="text-right">Amount</th></tr></thead>
             <tbody>{inv.items.map((item, i) => <tr key={i} className="border-t even:bg-slate-50 print:break-inside-avoid">
               <td>{i+1}</td><td>{date(item.date)}</td><td>{item.name}</td><td className="max-w-sm whitespace-pre-wrap break-words">{item.description}</td>
               <td>{item.qty}</td><td className="text-right">{money(item.rate)}</td><td className="text-right font-semibold">{money(item.amount)}</td>
@@ -98,7 +98,7 @@ function InvoiceView({ path }: { path: string }) {
         <div className="grid gap-5 md:grid-cols-2">
           <div className="rounded-xl bg-slate-50 p-5"><strong className="mb-2 block text-lg">Note</strong>Thank you for your business. Prices are in Australian dollars. Please contact us if you have any questions about this invoice.</div>
           <div className="overflow-hidden rounded-xl border">{totals.map(([label, value], i) => label === 'Shipping' && !value ? null :
-            <div key={label} className={'flex justify-between px-5 py-3 ' + (i === 3 ? 'bg-pink-50 text-lg font-bold text-pink-800' : '')}><span>{label}</span>{money(value)}</div>)}</div>
+            <div key={label} className={'flex justify-between px-5 py-3 ' + (i === 3 ? 'bg-cyan-50 text-lg font-bold text-slate-900' : '')}><span>{label}</span>{money(value)}</div>)}</div>
         </div>
         {!inv.paid && <section className="py-3 text-center print:hidden"><Payment path={path} amount={money(inv.total)} onPaid={() => setInvoice({ ...inv, paid: true })} /></section>}
         <footer className="flex flex-wrap gap-6 rounded-xl bg-slate-50 p-5 font-medium print:hidden">

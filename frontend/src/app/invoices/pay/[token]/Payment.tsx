@@ -109,7 +109,7 @@ export default function Payment({ path, amount, onPaid }: { onPaid: () => void; 
     </div>}
     {error && <p role="alert" className="mb-3 text-red-700">{error}</p>}
     <button disabled={busy || (!!session && !controller)} onClick={pay}
-      className="mx-auto flex w-full max-w-md items-center justify-center gap-3 rounded-xl bg-gradient-to-r from-pink-600 to-pink-700 p-4 text-lg font-bold text-white disabled:opacity-60">
+      className="mx-auto flex w-full max-w-md items-center justify-center gap-3 rounded-xl bg-gradient-to-r from-cyan-600 via-sky-600 to-slate-900 p-4 text-lg font-bold text-white shadow-md shadow-cyan-900/15 transition hover:brightness-105 disabled:opacity-60">
       <CreditCard /> {busy ? 'Please wait…' : session && !controller ? 'Loading secure fields…' : (session ? 'Confirm ' : 'Pay ') + amount + ' Now →'}
     </button>
     <p className="mt-4 text-xs text-slate-600">Secure payment · BPOINT by Commonwealth Bank</p>
