@@ -1,4 +1,5 @@
 import { PHASE_DEVELOPMENT_SERVER } from 'next/constants.js';
+import path from 'node:path';
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
@@ -13,6 +14,10 @@ const nextConfig = {
     optimizePackageImports: ['lucide-react', '@tanstack/react-query', 'fabric'],
   },
   webpack: (config, { dev, isServer }) => {
+    config.resolve.alias = {
+      ...config.resolve.alias,
+      '@': path.resolve(process.cwd(), 'src'),
+    };
     if (dev) {
       // Disable filesystem caching in dev on Windows to prevent missing chunk race conditions
       config.cache = false;
