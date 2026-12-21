@@ -24,15 +24,6 @@ class RemoveBackgroundController extends Controller
                 'url',
                 'max:2048',
             ],
-            'visibility' => [
-                'nullable',
-                'string',
-                'in:public,private',
-            ],
-            'force_refresh' => [
-                'nullable',
-                'boolean',
-            ],
         ]);
 
         try {
@@ -40,12 +31,8 @@ class RemoveBackgroundController extends Controller
                 $validated['image_url']
             );
 
-            $visibility = $validated['visibility'] ?? 'public';
             $result = $this->freepikDownloadService->removeBackground(
-                imageUrl: $imageUrl,
-                visibility: $visibility,
-                forceRefresh: (bool) ($validated['force_refresh'] ?? false),
-                userId: $request->user()?->id
+                $imageUrl
             );
 
             $data = $this->normalizeResponseData($result);

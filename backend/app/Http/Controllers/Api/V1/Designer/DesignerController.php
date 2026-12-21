@@ -6,8 +6,6 @@ use App\Http\Controllers\Controller;
 use App\Models\DesignTemplate;
 use App\Models\Product;
 use App\Services\Cache\AppCacheService;
-use App\Models\StorageObject;
-use App\Services\Designer\TemplateImageService;
 use App\Services\Storage\ObjectStorageService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -271,21 +269,8 @@ class DesignerController extends Controller
         }
 
         $relativePath = 'designer/removed-backgrounds/' . $decodedFilename;
-        $isExplicitPrivate = StorageObject::query()
-            ->where('key_hash', hash('sha256', $relativePath))
-            ->where('visibility', StorageObject::VISIBILITY_PRIVATE)
-            ->where('status', StorageObject::STATUS_STORED)
-            ->exists();
-
-        if ($isExplicitPrivate) {
-            return response()->json([
-                'success' => false,
-                'message' => 'This private asset requires an authenticated signed URL.',
-            ], 403);
-        }
-
         $objectStorage = app(ObjectStorageService::class);
-        $resolvedDisk = $objectStorage->resolveReadableDisk(null, $relativePath, true);
+        $resolvedDisk = $objectStorage->resolveReadableDisk(null, $relativePath, false);
 
         if (!$resolvedDisk) {
             return response()->json([
@@ -325,9 +310,20 @@ class DesignerController extends Controller
 
         $cleanPath = ltrim(preg_replace('#^(storage/|storage/app/public/|public/storage/)?#i', '', trim($rawPath)), '/');
 
-        // Block strictly private archival/export paths or explicit private StorageObjects from unauthenticated public serving
+        // Block strictly private archival/export paths from unauthenticated public serving
         $lowerClean = strtolower($cleanPath);
-        $blockedPrefixes = TemplateImageService::PRIVATE_PATH_PREFIXES;
+        $blockedPrefixes = [
+            'exports/',
+            'saved-designs/',
+            'artworks/versions/',
+            'designer/private-psd-originals/',
+            'psd/',
+            'orders/',
+            'print-ready/',
+            'client-briefs/',
+            'enquiries/',
+            'web-projects/',
+        ];
         foreach ($blockedPrefixes as $blocked) {
             if (str_starts_with($lowerClean, $blocked)) {
                 return response()->json([
@@ -335,18 +331,6 @@ class DesignerController extends Controller
                     'message' => 'This private asset requires an authenticated signed URL.',
                 ], 403);
             }
-        }
-
-        $isPrivateTracked = StorageObject::query()
-            ->where('key_hash', hash('sha256', $cleanPath))
-            ->where('visibility', StorageObject::VISIBILITY_PRIVATE)
-            ->where('status', StorageObject::STATUS_STORED)
-            ->exists();
-        if ($isPrivateTracked) {
-            return response()->json([
-                'success' => false,
-                'message' => 'This private asset requires an authenticated signed URL.',
-            ], 403);
         }
 
         // Only expose permitted designer/product storage directories
@@ -446,14 +430,8 @@ class DesignerController extends Controller
                 }
             }
             $copy = resource_path('template-assets/magnific/' . $match[1] . '.png');
-            if (is_file($copy) && is_readable($copy)) {
-                return response()->stream(function () use ($copy): void {
-                    $stream = fopen($copy, 'rb');
-                    if (is_resource($stream)) {
-                        fpassthru($stream);
-                        fclose($stream);
-                    }
-                }, 200, [
+            if (is_file($copy)) {
+                return response()->file($copy, [
                     'Content-Type' => 'image/png',
                     'X-Content-Type-Options' => 'nosniff',
                     'Access-Control-Allow-Origin' => '*',
@@ -492,17 +470,10 @@ class DesignerController extends Controller
             }
 
             $lowerRelative = strtolower($relative);
-            foreach (TemplateImageService::PRIVATE_PATH_PREFIXES as $blocked) {
+            foreach (['exports/', 'saved-designs/', 'artworks/versions/', 'designer/private-psd-originals/', 'psd/', 'orders/', 'print-ready/', 'client-briefs/', 'enquiries/', 'web-projects/'] as $blocked) {
                 if (str_starts_with($lowerRelative, $blocked)) {
                     return response()->json(['success' => false, 'message' => 'This private asset cannot be proxied.'], 403);
                 }
-            }
-            if (StorageObject::query()
-                ->where('key_hash', hash('sha256', $relative))
-                ->where('visibility', StorageObject::VISIBILITY_PRIVATE)
-                ->where('status', StorageObject::STATUS_STORED)
-                ->exists()) {
-                return response()->json(['success' => false, 'message' => 'This private asset cannot be proxied.'], 403);
             }
 
             $publicRoot = realpath(storage_path('app/public'));

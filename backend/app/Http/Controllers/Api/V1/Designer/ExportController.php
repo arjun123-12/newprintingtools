@@ -6,7 +6,6 @@ use App\Http\Controllers\Controller;
 use App\Jobs\ProcessDesignExportJob;
 use App\Models\DesignExport;
 use App\Services\DesignExportService;
-use App\Services\Designer\TemplateImageService;
 use App\Services\ImageQualityService;
 use App\Services\Storage\ObjectStorageService;
 use Illuminate\Http\JsonResponse;
@@ -72,12 +71,6 @@ class ExportController extends Controller
                 'message' => 'You already have 3 export tasks in progress. Please wait for them to finish.',
             ], 429);
         }
-
-        $canvasPayload = $request->only([
-            'canvas_json',
-            'pages',
-        ]);
-        app(TemplateImageService::class)->validatePayloadImages($canvasPayload, 'canvas_json');
 
         $preset = $validated['quality_preset'] ?? ImageQualityService::PRESET_PRINT;
         $targetDpi = $this->qualityService->resolveTargetDpi($preset, $validated['custom_dpi'] ?? $validated['target_dpi'] ?? null);

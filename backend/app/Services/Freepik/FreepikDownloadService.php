@@ -2,11 +2,8 @@
 
 namespace App\Services\Freepik;
 
-use App\Models\StorageObject;
-use App\Services\Designer\TemplateImageService;
 use App\Services\Storage\ObjectStorageService;
 use Illuminate\Http\Client\Response;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -156,14 +153,10 @@ class FreepikDownloadService
 
     /**
      * Remove an image background using Magnific and permanently save the
-     * short-lived result returned by Magnific with deduplication and integrity checks.
+     * short-lived result returned by Magnific.
      */
-    public function removeBackground(
-        string $imageUrl,
-        string $visibility = StorageObject::VISIBILITY_PUBLIC,
-        bool $forceRefresh = false,
-        ?int $userId = null
-    ): array {
+    public function removeBackground(string $imageUrl): array
+    {
         $apiKey = (string) config('services.magnific.api_key');
         $apiUrl = rtrim(
             (string) config(
@@ -182,198 +175,110 @@ class FreepikDownloadService
 
         $this->ensurePublicHttpUrl($imageUrl);
 
-        $objectStorage = app(ObjectStorageService::class);
-        $templateImages = app(TemplateImageService::class);
-        $isPrivate = $visibility === StorageObject::VISIBILITY_PRIVATE;
-        $targetDisk = $isPrivate ? $objectStorage->privateDisk() : $objectStorage->publicDisk();
-        $targetCategory = $isPrivate
-            ? ObjectStorageService::CATEGORY_CANVAS_IMAGE
-            : ObjectStorageService::CATEGORY_DESIGNER_ASSET;
-        $inputUrlHash = hash('sha256', $imageUrl);
-
-        if (!$forceRefresh && ($cached = $this->findVerifiedRemovedBackground($inputUrlHash, $targetDisk, $templateImages, $imageUrl))) {
-            return $cached;
-        }
-
-        $execute = function () use ($imageUrl, $apiKey, $apiUrl, $isPrivate, $targetDisk, $targetCategory, $inputUrlHash, $forceRefresh, $userId, $templateImages): array {
-            if (!$forceRefresh && ($cached = $this->findVerifiedRemovedBackground($inputUrlHash, $targetDisk, $templateImages, $imageUrl))) {
-                return $cached;
-            }
-
-            try {
-                $http = Http::acceptJson()
-                    ->asForm()
-                    ->withHeaders([
-                        'x-magnific-api-key' => $apiKey,
-                    ])
-                    ->connectTimeout(20)
-                    ->timeout(120)
-                    ->retry(2, 500);
-
-                if (app()->environment('local')) {
-                    $http = $http->withoutVerifying();
-                }
-
-                $response = $http->post(
-                    $apiUrl . '/ai/beta/remove-background',
-                    ['image_url' => $imageUrl]
-                );
-            } catch (Throwable $exception) {
-                Log::error('Magnific remove-background connection failed.', [
-                    'error' => $exception->getMessage(),
-                ]);
-
-                throw new RuntimeException(
-                    'Could not connect to the Magnific API.',
-                    502,
-                    $exception
-                );
-            }
-
-            if ($response->failed()) {
-                Log::error('Magnific remove-background request failed.', [
-                    'status' => $response->status(),
-                ]);
-
-                throw new RuntimeException(
-                    $this->getApiErrorMessage($response),
-                    $this->normaliseHttpStatus($response->status())
-                );
-            }
-
-            $payload = $response->json();
-
-            if (!is_array($payload)) {
-                throw new RuntimeException(
-                    'Magnific returned an invalid JSON response.',
-                    502
-                );
-            }
-
-            // Support both top-level and { data: {...} } response formats.
-            $data = isset($payload['data']) && is_array($payload['data'])
-                ? $payload['data']
-                : $payload;
-
-            $temporaryUrl = $data['high_resolution']
-                ?? $data['url']
-                ?? $data['preview']
-                ?? null;
-
-            if (!is_string($temporaryUrl) || $temporaryUrl === '') {
-                Log::error('Magnific response has no result URL.');
-
-                throw new RuntimeException(
-                    'Magnific did not return a processed image URL.',
-                    502
-                );
-            }
-
-            $magnificId = $this->magnificImageId($temporaryUrl);
-            $directory = $isPrivate ? 'designer/private-removed-backgrounds' : 'designer/removed-backgrounds';
-
-            // Magnific result URLs expire quickly, so validate and persist immediately to R2.
-            $storedImage = $this->storeRemoteImage(
-                remoteUrl: $temporaryUrl,
-                directory: $directory,
-                forcedExtension: 'png',
-                diskName: $targetDisk,
-                metadata: [
-                    'source_provider' => 'magnific',
-                    'source_provider_asset_id' => $magnificId,
-                    'source_url' => $this->sanitizedSourceUrl($temporaryUrl),
-                    'input_url_hash' => $inputUrlHash,
-                    'processing_type' => 'remove_background',
-                ],
-                category: $targetCategory,
-                userId: $userId,
-                deterministicFilename: $magnificId ? "magnific-{$magnificId}.png" : null
-            );
-
-            return [
-                'url' => $storedImage['url'],
-                'file_url' => $storedImage['url'],
-                'file_path' => $storedImage['path'],
-                'object_key' => $storedImage['path'],
-                'disk' => $storedImage['disk'],
-                'storage_disk' => $storedImage['disk'],
-                'storage_object_id' => $storedImage['storage_object_id'] ?? null,
-                'mime_type' => $storedImage['mime_type'],
-                'width' => $storedImage['width'] ?? null,
-                'height' => $storedImage['height'] ?? null,
-                'size_bytes' => $storedImage['size_bytes'] ?? null,
-                'checksum_sha256' => $storedImage['checksum_sha256'] ?? null,
-                'reused' => $storedImage['reused'] ?? false,
-                'original' => $data['original'] ?? $imageUrl,
-            ];
-        };
-
         try {
-            return Cache::lock("magnific:remove-bg:{$targetDisk}:{$inputUrlHash}", 30)
-                ->block(15, $execute);
-        } catch (Throwable $e) {
-            if ($e instanceof RuntimeException && ($e->getCode() >= 400 || str_contains($e->getMessage(), 'Magnific') || str_contains($e->getMessage(), 'PNG') || str_contains($e->getMessage(), 'storage'))) {
-                throw $e;
+            $http = Http::acceptJson()
+                ->asForm()
+                ->withHeaders([
+                    'x-magnific-api-key' => $apiKey,
+                ])
+                ->connectTimeout(20)
+                ->timeout(120)
+                ->retry(2, 500);
+
+            if (app()->environment('local')) {
+                $http = $http->withoutVerifying();
             }
 
-            return $execute();
-        }
-    }
+            $response = $http->post(
+                $apiUrl . '/ai/beta/remove-background',
+                ['image_url' => $imageUrl]
+            );
+        } catch (Throwable $exception) {
+            Log::error('Magnific remove-background connection failed.', [
+                'error' => $exception->getMessage(),
+            ]);
 
-    private function findVerifiedRemovedBackground(
-        string $inputUrlHash,
-        string $targetDisk,
-        TemplateImageService $templateImages,
-        string $originalImageUrl
-    ): ?array {
-        $existing = StorageObject::query()
-            ->where('disk', $targetDisk)
-            ->where('status', StorageObject::STATUS_STORED)
-            ->where('metadata->processing_type', 'remove_background')
-            ->where('metadata->input_url_hash', $inputUrlHash)
-            ->latest('uploaded_at')
-            ->first();
-
-        if (!$existing || !$templateImages->verifyStoredObjectOnDisk($existing->disk, $existing->object_key, $existing->size_bytes)) {
-            return null;
+            throw new RuntimeException(
+                'Could not connect to the Magnific API.',
+                502,
+                $exception
+            );
         }
 
-        $url = str_starts_with(strtolower($existing->object_key), 'designer/removed-backgrounds/')
-            ? route('designer.removed-backgrounds.show', ['filename' => basename($existing->object_key)])
-            : ($existing->visibility === StorageObject::VISIBILITY_PRIVATE
-                ? app(ObjectStorageService::class)->presignedDownloadUrl($existing->disk, $existing->object_key, basename($existing->object_key), 15, true)
-                : ($existing->public_url ?: app(ObjectStorageService::class)->publicUrl($existing->disk, $existing->object_key)));
+        if ($response->failed()) {
+            Log::error('Magnific remove-background request failed.', [
+                'status' => $response->status(),
+                'body' => $response->body(),
+            ]);
+
+            throw new RuntimeException(
+                $this->getApiErrorMessage($response),
+                $this->normaliseHttpStatus($response->status())
+            );
+        }
+
+        $payload = $response->json();
+
+        if (!is_array($payload)) {
+            throw new RuntimeException(
+                'Magnific returned an invalid JSON response.',
+                502
+            );
+        }
+
+        // Support both top-level and { data: {...} } response formats.
+        $data = isset($payload['data']) && is_array($payload['data'])
+            ? $payload['data']
+            : $payload;
+
+        $temporaryUrl = $data['high_resolution']
+            ?? $data['url']
+            ?? $data['preview']
+            ?? null;
+
+        if (!is_string($temporaryUrl) || $temporaryUrl === '') {
+            Log::error('Magnific response has no result URL.', [
+                'response' => $payload,
+            ]);
+
+            throw new RuntimeException(
+                'Magnific did not return a processed image URL.',
+                502
+            );
+        }
+
+        // Magnific result URLs expire quickly, so save the file immediately.
+        $storedImage = $this->storeRemoteImage(
+            $temporaryUrl,
+            'designer/removed-backgrounds',
+            'png',
+            app(ObjectStorageService::class)->publicDisk(),
+            [
+                'source_provider' => 'magnific',
+                'source_provider_asset_id' => $this->magnificImageId($temporaryUrl),
+                'source_url' => $this->sanitizedSourceUrl($temporaryUrl),
+                'processing_type' => 'remove_background',
+            ]
+        );
 
         return [
-            'url' => $url,
-            'file_url' => $url,
-            'file_path' => $existing->object_key,
-            'object_key' => $existing->object_key,
-            'disk' => $existing->disk,
-            'storage_disk' => $existing->disk,
-            'storage_object_id' => $existing->id,
-            'mime_type' => $existing->mime_type ?: 'image/png',
-            'width' => $existing->metadata['width'] ?? null,
-            'height' => $existing->metadata['height'] ?? null,
-            'size_bytes' => $existing->size_bytes,
-            'checksum_sha256' => $existing->checksum_sha256,
-            'reused' => true,
-            'original' => $originalImageUrl,
+            'url' => $storedImage['url'],
+            'file_url' => $storedImage['url'],
+            'file_path' => $storedImage['path'],
+            'mime_type' => $storedImage['mime_type'],
+            'original' => $data['original'] ?? $imageUrl,
         ];
     }
 
     /**
-     * Download a remote raster image and save it reliably to durable object storage.
+     * Download a remote raster image and save it to the configured disk.
      */
     private function storeRemoteImage(
         string $remoteUrl,
         string $directory,
         ?string $forcedExtension = null,
         ?string $diskName = null,
-        array $metadata = [],
-        string $category = ObjectStorageService::CATEGORY_DESIGNER_ASSET,
-        ?int $userId = null,
-        ?string $deterministicFilename = null
+        array $metadata = []
     ): array {
         $this->ensurePublicHttpUrl($remoteUrl);
 
@@ -405,54 +310,101 @@ class FreepikDownloadService
             );
         }
 
-        $body = $response->body();
-        $templateImages = app(TemplateImageService::class);
-        $validatedMeta = $templateImages->validateImageBinary(
-            $body,
-            $forcedExtension === 'png',
-            $this->maximumAssetBytes()
-        );
+        $mimeType = strtolower(trim(explode(
+            ';',
+            (string) ($response->header('Content-Type') ?? '')
+        )[0]));
 
-        $extension = $forcedExtension ?? $validatedMeta['extension'];
-        $filename = $deterministicFilename ?: (Str::uuid() . '.' . $extension);
-        $path = trim($directory, '/') . '/' . $filename;
-        $objectStorage = app(ObjectStorageService::class);
+        if (in_array($mimeType, ['image/x-png', 'application/octet-stream', 'binary/octet-stream'], true)) {
+            $mimeType = 'image/png';
+        }
+
+        $allowedMimeTypes = [
+            'image/jpeg' => 'jpg',
+            'image/png' => 'png',
+            'image/webp' => 'webp',
+            'image/gif' => 'gif',
+        ];
+
+        if (!isset($allowedMimeTypes[$mimeType]) && empty($forcedExtension)) {
+            throw new RuntimeException(
+                'The remote resource is not a supported raster image.',
+                422
+            );
+        }
+
+        $body = $response->body();
+
+        if ($body === '') {
+            throw new RuntimeException(
+                'The downloaded image is empty.',
+                502
+            );
+        }
+
+        // Prevent unexpectedly large remote files from filling storage.
+        if (strlen($body) > $this->maximumAssetBytes()) {
+            throw new RuntimeException(
+                'The downloaded image exceeds the configured file-size limit.',
+                422
+            );
+        }
+
+        $extension = $forcedExtension
+            ?? $allowedMimeTypes[$mimeType];
+
+        $path = trim($directory, '/')
+            . '/'
+            . Str::uuid()
+            . '.'
+            . $extension;
+
+        $imageInfo = @getimagesizefromstring($body);
+        if ($forcedExtension === 'png' && (!is_array($imageInfo) || ($imageInfo[2] ?? null) !== IMAGETYPE_PNG)) {
+            throw new RuntimeException('Invalid PNG returned by the image provider.', 502);
+        }
         $disk = $diskName !== null && trim($diskName) !== ''
             ? trim($diskName)
-            : $objectStorage->publicDisk();
+            : app(ObjectStorageService::class)->publicDisk();
 
-        $stored = $templateImages->storeVerifiedImage(
-            bytes: $body,
+        $storageObject = app(ObjectStorageService::class)->putContents(
+            contents: $body,
+            category: ObjectStorageService::CATEGORY_DESIGNER_ASSET,
             key: $path,
-            category: $category,
-            requirePng: $forcedExtension === 'png',
-            diskOverride: $disk,
+            mimeType: $mimeType,
+            originalName: basename($path),
             context: [
-                'user_id' => $userId,
+                'disk' => $disk,
                 'metadata' => $metadata,
             ]
         );
 
-        $storageObject = $stored['storage_object'];
-        $resolvedUrl = match (true) {
-            $directory === 'designer/removed-backgrounds' => route('designer.removed-backgrounds.show', ['filename' => basename($stored['key'])]),
-            $category === ObjectStorageService::CATEGORY_CANVAS_IMAGE && $stored['disk'] === ObjectStorageService::DISK_R2_PRIVATE
-                => $objectStorage->presignedDownloadUrl($stored['disk'], $stored['key'], basename($stored['key']), 15, true),
-            default => $storageObject->public_url ?: $objectStorage->publicUrl($stored['disk'], $stored['key']),
-        };
+        // Do not return a URL unless the file genuinely exists. This prevents
+        // the frontend from receiving a plausible /storage URL for a file that
+        // was never persisted or was written to a different disk.
+        if (!Storage::disk($disk)->exists($path)) {
+            throw new RuntimeException(
+                'The downloaded image was not found after it was stored.',
+                500
+            );
+        }
+
+        $storedSize = Storage::disk($disk)->size($path);
+
+        if ($storedSize !== strlen($body)) {
+            throw new RuntimeException(
+                'The stored image size does not match the download.',
+                500
+            );
+        }
 
         return [
-            'path' => $stored['key'],
-            'url' => $resolvedUrl,
-            'disk' => $stored['disk'],
-            'storage_object_id' => $storageObject->id,
-            'mime_type' => $stored['mime_type'],
+            'path' => $path,
+            'url' => $directory === 'designer/removed-backgrounds'
+                ? route('designer.removed-backgrounds.show', ['filename' => basename($path)])
+                : ($storageObject->public_url ?: app(ObjectStorageService::class)->publicUrl($disk, $path)),
+            'mime_type' => $mimeType,
             'extension' => $extension,
-            'width' => $stored['width'],
-            'height' => $stored['height'],
-            'size_bytes' => $stored['size_bytes'],
-            'checksum_sha256' => $stored['checksum_sha256'],
-            'reused' => $stored['reused'],
         ];
     }
 
