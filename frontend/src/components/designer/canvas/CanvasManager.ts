@@ -76,7 +76,7 @@ import { installHollowTextRenderer } from './hollowTextRenderer';
 // Initialize clean hollow text renderer
 installHollowTextRenderer();
 import { CANVA_FRAME_PLACEHOLDER_SVG, FRAME_PRESETS } from '../data/framesData';
-import { POPULAR_FONTS, loadFont, loadCustomFont } from '../utils/fonts';
+import { POPULAR_FONTS, ensureFontLoaded, loadFont, loadCustomFont } from '../utils/fonts';
 import { calculateImageQuality, calculateFabricImageEffectiveDpi } from '../utils/imageQuality';
 import { runPreflightCheck, PreflightReport } from '../utils/preflightCheck';
 import { urlToSafeDataUrl, formatImageUrl, getProxiedImageUrl } from '@/utils/imageUrl';
@@ -2515,6 +2515,12 @@ export class CanvasManager {
       return null;
     }
 
+    // Wait for web fonts before Fabric measures and rasterizes text. Otherwise
+    // the saved preview can capture fallback-font wrapping and dimensions.
+    if (typeof document !== 'undefined' && document.fonts) {
+      await document.fonts.ready;
+    }
+
     // Ensure all canvas textures are fully loaded and decoded
     await this.waitForAllImagesToLoad();
     if (!this.canvas || (isCurrent && !isCurrent())) return null;
@@ -3285,6 +3291,41 @@ export class CanvasManager {
     return json;
   }
 
+  private async waitForTemplateFonts(json: any): Promise<void> {
+    const fontSpecs = new Map<string, { family: string; weight: string | number; style: string; url?: string }>();
+    const visit = (node: any): void => {
+      if (!node || typeof node !== 'object') return;
+      const type = String(node.type || '').toLowerCase();
+      const family = typeof node.fontFamily === 'string' ? node.fontFamily.trim() : '';
+      if (family && (type === 'textbox' || type === 'text' || type === 'itext')) {
+        const weight = node.fontWeight ?? 400;
+        const style = node.fontStyle || 'normal';
+        const url = typeof node.fontUrl === 'string' ? node.fontUrl : undefined;
+        fontSpecs.set(`${family}|${weight}|${style}|${url || ''}`, { family, weight, style, url });
+      }
+      Object.values(node).forEach((value) => {
+        if (Array.isArray(value)) value.forEach(visit);
+        else if (value && typeof value === 'object') visit(value);
+      });
+    };
+    visit(json);
+
+    await Promise.all([...fontSpecs.values()].map(async ({ family, weight, style, url }) => {
+      const cleanName = family.replace(/[\"']/g, '').split(',')[0].trim().toLowerCase();
+      if (url) {
+        await loadCustomFont(cleanName, url, weight, style);
+      } else {
+        const font = POPULAR_FONTS.find((item) =>
+          item.family.replace(/[\"']/g, '').split(',')[0].trim().toLowerCase() === cleanName ||
+          item.name.trim().toLowerCase() === cleanName
+        );
+        if (font) await loadFont(font);
+        await ensureFontLoaded(family, weight, style);
+      }
+    }));
+    if (typeof document !== 'undefined' && document.fonts) await document.fonts.ready;
+  }
+
   public async loadTemplate(template: DesignerTemplate | any, pageSwitch = false): Promise<void> {
     if (!this.canvas) throw new Error('Canvas unavailable.');
 
@@ -3301,7 +3342,9 @@ export class CanvasManager {
   }
 
   public async validateTemplatePage(raw: unknown): Promise<void> {
-    const stage = await stagePage(await this.prepareBackendTemplateJson(raw, true));
+    const json = await this.prepareBackendTemplateJson(raw, true);
+    await this.waitForTemplateFonts(json);
+    const stage = await stagePage(json);
     await stage.dispose();
   }
 
@@ -3340,7 +3383,9 @@ export class CanvasManager {
     if (rawCanvasJson != null) {
       const canvas = this.canvas;
       const json = normalizePage(rawCanvasJson, template.backgroundColor);
-      const stage = await stagePage(await this.prepareBackendTemplateJson(json, !!template.allowImageRepair));
+      const preparedJson = await this.prepareBackendTemplateJson(json, !!template.allowImageRepair);
+      await this.waitForTemplateFonts(preparedJson);
+      const stage = await stagePage(preparedJson);
       try {
         if (canvas !== this.canvas || sequence !== this.restoreSequence) throw new Error('Template load superseded.');
         commitPage(canvas, stage);
