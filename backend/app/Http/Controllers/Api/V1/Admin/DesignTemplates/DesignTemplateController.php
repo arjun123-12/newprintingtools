@@ -21,8 +21,9 @@ class DesignTemplateController extends Controller
     /**
      * Return templates for the admin table.
      *
-     * canvas_json is excluded because it can be large.
-     * Use show() to load the complete editable template.
+     * Keep this response limited to fields needed by the library cards.
+     * Artwork configuration and canvas JSON belong to show(), which loads
+     * the complete editable template only after a user opens it.
      */
     public function index(Request $request): JsonResponse
     {
@@ -38,7 +39,6 @@ class DesignTemplateController extends Controller
                 'margin_mm',
                 'bleed_mm',
                 'safe_area_mm',
-                'artwork_config',
                 'thumbnail_url',
                 'is_active',
                 'created_at',
@@ -66,11 +66,6 @@ class DesignTemplateController extends Controller
             )
             ->latest()
             ->get();
-
-        $templates->each(
-            fn (DesignTemplate $template) =>
-                $this->appendDocumentSettings($template)
-        );
 
         return response()->json([
             'success' => true,
