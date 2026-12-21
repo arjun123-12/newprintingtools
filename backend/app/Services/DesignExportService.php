@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\DesignExport;
 use App\Models\DesignImage;
+use App\Services\Designer\TemplateImageService;
 use App\Services\Storage\ObjectStorageService;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -41,6 +42,11 @@ class DesignExportService
         }
 
         try {
+            app(TemplateImageService::class)->validatePayloadImages([
+                'canvas_json' => $canvasPayload['canvas_json'] ?? null,
+                'pages' => $canvasPayload['pages'] ?? null,
+            ], 'canvas_json');
+
             $format = strtolower($export->format);
             $targetDpi = (int) $export->target_dpi;
             $includeNormal = (bool) $export->include_normal;

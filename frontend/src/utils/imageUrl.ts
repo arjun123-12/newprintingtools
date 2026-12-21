@@ -228,7 +228,14 @@ export async function urlToSafeDataUrl(
   };
 
   const signed = /[?&](X-Amz-Signature|signature)=/i.test(trimmed);
-  const recoveryUrl = adminTemplateId && signed
+  // First-party storage-signed-download URLs already carry a Laravel HMAC
+  // authorizing this exact object. Fetch them directly; the recovery endpoint
+  // is only for external provider presigned URLs and cannot match the
+  // transient first-party URL against the durable key stored in template JSON.
+  const firstPartySignedDownload = /\/storage-signed-download\b/i.test(
+    (trimmed.match(/^https?:\/\/[^/]+([^?#]*)/)?.[1] || trimmed.split(/[?#]/, 1)[0])
+  );
+  const recoveryUrl = adminTemplateId && signed && !firstPartySignedDownload
     ? API_URL + '/admin/templates/' + encodeURIComponent(adminTemplateId) + '/recover-image' : '';
   if (recoveryUrl) addCandidate(recoveryUrl);
   if (trimmed.startsWith('blob:')) {
@@ -243,6 +250,10 @@ export async function urlToSafeDataUrl(
       addCandidate(getProxiedImageUrl(trimmed));
       addCandidate(trimmed);
     } else if (signed && recoveryUrl) {
+      addCandidate(formatted);
+    } else if (firstPartySignedDownload) {
+      // It is already an authorized same-origin API URL. Avoid sending it
+      // through proxy-image, which correctly rejects private storage paths.
       addCandidate(formatted);
     } else if (isDirectCorsCdnUrl(formatted)) {
       // Public R2 URLs may not send CORS headers; try the same-origin proxy first.

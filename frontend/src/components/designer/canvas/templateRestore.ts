@@ -52,6 +52,24 @@ export function normalizePage(raw: unknown, fallback?: string): Json {
   if (page.objects != null && !Array.isArray(page.objects)) throw new Error('Invalid template layers.');
   const json = { ...page, objects: page.objects ?? [],
     background: page.background ?? page.backgroundColor ?? page.background_color ?? fallback ?? '#ffffff' };
+  const normalizeTextObjects = (nodes: unknown) => {
+    if (!Array.isArray(nodes)) return;
+    for (const node of nodes) {
+      if (!node || typeof node !== 'object') continue;
+      const object = node as Json;
+      if (/^(?:textbox|itext|text)$/i.test(String(object.type || ''))) {
+        // Fabric 7 serializes an intentionally blank Textbox with text:null,
+        // then throws in fromObject while calling null.split() on reopen.
+        // Keep it visually blank but restore a valid string value.
+        if (typeof object.text !== 'string') object.text = '';
+        if (typeof object.fontFamily !== 'string' || object.fontFamily.trim() === '') {
+          object.fontFamily = 'Arial';
+        }
+      }
+      normalizeTextObjects(object.objects);
+    }
+  };
+  normalizeTextObjects(json.objects);
   delete json.backgroundColor;
   delete json.background_color;
   for (const field of ['backgroundImage', 'overlayImage']) {

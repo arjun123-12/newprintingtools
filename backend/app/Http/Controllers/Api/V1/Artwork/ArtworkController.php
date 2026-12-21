@@ -7,6 +7,7 @@ use App\Models\Artwork;
 use App\Models\DesignTemplate;
 use App\Services\Artwork\ArtworkStorageService;
 use App\Services\Artwork\ArtworkValidationService;
+use App\Services\Designer\TemplateImageService;
 use App\Services\Storage\ObjectStorageService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -413,6 +414,13 @@ class ArtworkController extends Controller
             'designTemplate',
         ]);
 
+        if (is_array($artwork->canvas_json)) {
+            $artwork->canvas_json = app(TemplateImageService::class)->resolveCanvasForResponse(
+                $artwork->canvas_json,
+                authorizePrivate: true
+            );
+        }
+
         return response()->json([
             'success' => true,
             'data' => $artwork,
@@ -786,25 +794,11 @@ class ArtworkController extends Controller
     }
 
     /**
-     * Reject Base64 and blob images embedded in Fabric canvas JSON.
+     * Validate canvas JSON image references using the unified TemplateImageService.
      */
     private function ensureCanvasHasNoEmbeddedImages(array $canvasJson): void
     {
-        $encoded = json_encode($canvasJson, JSON_UNESCAPED_SLASHES);
-
-        if ($encoded === false) {
-            throw ValidationException::withMessages([
-                'canvas_json' => ['Canvas JSON could not be encoded.'],
-            ]);
-        }
-
-        if (str_contains($encoded, 'data:image/') || str_contains($encoded, 'blob:')) {
-            throw ValidationException::withMessages([
-                'canvas_json' => [
-                    'Canvas images must use uploaded file URLs. Base64 and blob: images cannot be stored inside canvas JSON.',
-                ],
-            ]);
-        }
+        app(TemplateImageService::class)->validateCanvasArray($canvasJson, 'canvas_json');
     }
 
     /**

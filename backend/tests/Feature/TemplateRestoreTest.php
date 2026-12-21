@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\DesignTemplate;
 use App\Models\User;
 use Aws\Credentials\Credentials;
 use Aws\Signature\S3SignatureV4;
@@ -177,9 +178,16 @@ class TemplateRestoreTest extends TestCase
             new Request('GET', "https://storage.test/private/$key"), new Credentials('test', 'secret'),
             $start + 300, ['start_time' => $start])->getUri();
         $forged = str_replace('.png', '-changed.png', $source);
-        $id = $this->postJson('/api/v1/admin/templates', ['name' => 'Expired', 'category' => 'Corporate',
-            'canvas_json' => ['objects' => [['type' => 'Image', 'src' => $source], ['type' => 'Image', 'src' => $forged]]]])
-            ->assertCreated()->json('data.id');
+        // New template saves reject expiring signed URLs directly; legacy rows remain recoverable via recover-image.
+        $this->postJson('/api/v1/admin/templates', ['name' => 'Expired', 'category' => 'Corporate',
+            'canvas_json' => ['objects' => [['type' => 'Image', 'src' => $source]]]])
+            ->assertUnprocessable();
+        $id = DesignTemplate::create([
+            'name' => 'Expired',
+            'category' => 'Corporate',
+            'canvas_json' => ['objects' => [['type' => 'Image', 'src' => $source], ['type' => 'Image', 'src' => $forged]]],
+            'is_active' => false,
+        ])->id;
         $url = "/api/v1/admin/templates/$id/recover-image";
         foreach (['r2_private', 'r2_public', 'public', 'local'] as $disk) Storage::persistentFake($disk);
         $this->postJson($url, ['source' => $source])->assertNotFound();

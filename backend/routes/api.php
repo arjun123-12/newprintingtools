@@ -726,6 +726,10 @@ Route::middleware(['auth:sanctum', 'admin.access'])
             Route::get('/design-templates', [DesignTemplateController::class, 'index']);
             Route::post('/design-templates', [DesignTemplateController::class, 'store']);
             Route::get('/design-templates/{template}', [DesignTemplateController::class, 'show']);
+            Route::post('/design-templates/{template}/recover-image', [DesignTemplateController::class, 'recoverImage'])
+                ->middleware('throttle:120,1,template-assets');
+            Route::post('/design-templates/{template}/repair-images', [DesignTemplateController::class, 'repairImages'])
+                ->middleware('throttle:60,1,template-assets');
             Route::match(['put', 'patch'], '/design-templates/{template}', [
                 DesignTemplateController::class,
                 'update',
@@ -739,6 +743,8 @@ Route::middleware(['auth:sanctum', 'admin.access'])
             Route::get('/templates/{template}', [DesignTemplateController::class, 'show']);
             Route::post('/templates/{template}/recover-image', [DesignTemplateController::class, 'recoverImage'])
                 ->middleware('throttle:120,1,template-assets');
+            Route::post('/templates/{template}/repair-images', [DesignTemplateController::class, 'repairImages'])
+                ->middleware('throttle:60,1,template-assets');
             Route::match(['put', 'patch'], '/templates/{template}', [
                 DesignTemplateController::class,
                 'update',

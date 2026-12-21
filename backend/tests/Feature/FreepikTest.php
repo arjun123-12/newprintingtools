@@ -17,14 +17,21 @@ class FreepikTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        Http::preventStrayRequests();
         config([
             'services.freepik.api_key' => 'test_api_key',
             'services.freepik.api_url' => 'https://api.freepik.com/v1',
         ]);
     }
 
-    public function test_freepik_search_requires_authentication()
+    public function test_freepik_search_returns_provider_authentication_error()
     {
+        Http::fake([
+            'api.freepik.com/v1/resources*' => Http::response([
+                'message' => 'Invalid API key',
+            ], 401),
+        ]);
+
         $response = $this->getJson('/api/v1/freepik/search?q=business');
         $response->assertStatus(401);
     }
@@ -34,9 +41,11 @@ class FreepikTest extends TestCase
         $user = User::factory()->create();
         Sanctum::actingAs($user);
 
-        $response = $this->getJson('/api/v1/freepik/search');
+        // `q` is intentionally optional; use an invalid enum value to exercise
+        // validation without accidentally reaching the external provider.
+        $response = $this->getJson('/api/v1/freepik/search?type=unsupported');
         $response->assertStatus(422)
-                 ->assertJsonValidationErrors(['q']);
+                 ->assertJsonValidationErrors(['type']);
     }
 
     public function test_freepik_search_success()

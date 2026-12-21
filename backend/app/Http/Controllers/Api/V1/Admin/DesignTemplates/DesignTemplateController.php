@@ -5,9 +5,12 @@ namespace App\Http\Controllers\Api\V1\Admin\DesignTemplates;
 use App\Http\Controllers\Controller;
 use App\Models\Category;
 use App\Models\DesignTemplate;
+use App\Models\DesignTemplatePage;
+use App\Services\Designer\TemplateImageService;
 use App\Services\Storage\ObjectStorageService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -153,6 +156,20 @@ class DesignTemplateController extends Controller
                 'nullable',
                 'array',
             ],
+            'pages' => [
+                'sometimes',
+                'nullable',
+                'array',
+            ],
+            'pages.*.product_side_id' => [
+                'required_with:pages',
+                'uuid',
+                'exists:product_sides,id',
+            ],
+            'pages.*.canvas_json' => [
+                'nullable',
+                'array',
+            ],
             'thumbnail_url' => [
                 'nullable',
                 'string',
@@ -174,16 +191,13 @@ class DesignTemplateController extends Controller
             ?? $validated['canvas_json']
             ?? $defaultCanvasJson;
 
-        // Prevent large Base64 images from entering MySQL.
-        $this->ensureCanvasHasNoEmbeddedImages(
-            $canvasJson
-        );
-
-        if (!empty($validated['back_canvas_json'])) {
-            $this->ensureCanvasHasNoEmbeddedImages(
-                $validated['back_canvas_json']
-            );
-        }
+        $templateImages = app(TemplateImageService::class);
+        $templateImages->validatePayloadImages([
+            'canvas_json' => $canvasJson,
+            'back_canvas_json' => $validated['back_canvas_json'] ?? null,
+            'artwork_config' => $validated['artwork_config'] ?? null,
+            'pages' => $validated['pages'] ?? null,
+        ], 'canvas_json');
 
         // A Base64 thumbnail is converted to a real file.
         $thumbnailUrl = $this->handleThumbnail(
@@ -195,6 +209,9 @@ class DesignTemplateController extends Controller
             : [];
         unset($validated['category_ids']);
 
+        $pagesPayload = $validated['pages'] ?? null;
+        unset($validated['pages']);
+
         $categoryName = $validated['category'] ?? null;
         if (empty($categoryName) && !empty($categoryIds)) {
             $firstCat = Category::find($categoryIds[0]);
@@ -202,36 +219,45 @@ class DesignTemplateController extends Controller
         }
         $categoryName = $categoryName ?? 'Corporate';
 
-        $template = DesignTemplate::create([
-            'product_id' => $validated['product_id'] ?? null,
-            'name' => $validated['name'],
-            'category' => $categoryName,
-            'print_sides' => $validated['print_sides'] ?? 'front',
-            'width_mm' => $validated['width_mm'] ?? null,
-            'height_mm' => $validated['height_mm'] ?? null,
-            'margin_mm' => $validated['margin_mm'] ?? 0,
-            'bleed_mm' => $validated['bleed_mm'] ?? 0,
-            'safe_area_mm' => $validated['safe_area_mm'] ?? 0,
-            'canvas_json' => $canvasJson,
-            'back_canvas_json' => $validated['back_canvas_json'] ?? null,
-            'artwork_config' => $validated['artwork_config'] ?? null,
-            'thumbnail_url' => $thumbnailUrl,
-            'storage_disk' => $thumbnailUrl ? app(ObjectStorageService::class)->publicDisk() : null,
+        $template = DB::transaction(function () use ($validated, $categoryName, $canvasJson, $thumbnailUrl, $categoryIds, $pagesPayload) {
+            $created = DesignTemplate::create([
+                'product_id' => $validated['product_id'] ?? null,
+                'name' => $validated['name'],
+                'category' => $categoryName,
+                'print_sides' => $validated['print_sides'] ?? 'front',
+                'width_mm' => $validated['width_mm'] ?? null,
+                'height_mm' => $validated['height_mm'] ?? null,
+                'margin_mm' => $validated['margin_mm'] ?? 0,
+                'bleed_mm' => $validated['bleed_mm'] ?? 0,
+                'safe_area_mm' => $validated['safe_area_mm'] ?? 0,
+                'canvas_json' => $canvasJson,
+                'back_canvas_json' => $validated['back_canvas_json'] ?? null,
+                'artwork_config' => $validated['artwork_config'] ?? null,
+                'thumbnail_url' => $thumbnailUrl,
+                'storage_disk' => $thumbnailUrl ? app(ObjectStorageService::class)->publicDisk() : null,
 
-            // New templates remain hidden until published.
-            'is_active' =>
-                $validated['is_active'] ?? false,
-        ]);
+                // New templates remain hidden until published.
+                'is_active' =>
+                    $validated['is_active'] ?? false,
+            ]);
 
-        if (!empty($categoryIds)) {
-            $template->categories()->sync($categoryIds);
-        }
+            if (!empty($categoryIds)) {
+                $created->categories()->sync($categoryIds);
+            }
+
+            if (is_array($pagesPayload)) {
+                $this->syncTemplatePages($created, $pagesPayload);
+            }
+
+            return $created;
+        });
 
         $template->load([
             'product:id,name,slug,print_sides,width_mm,height_mm,margin_mm,bleed_mm,safe_area_mm,print_layout,artwork_module',
+            'pages.productSide',
             'categories:id,name,slug',
         ]);
-        $this->appendDocumentSettings($template);
+        $this->resolveTemplateResponse($template, $templateImages);
 
         return response()->json([
             'success' => true,
@@ -248,9 +274,10 @@ class DesignTemplateController extends Controller
     ): JsonResponse {
         $template->load([
             'product:id,name,slug,print_sides,width_mm,height_mm,margin_mm,bleed_mm,safe_area_mm,print_layout,artwork_module',
+            'pages.productSide',
             'categories:id,name,slug',
         ]);
-        $this->appendDocumentSettings($template);
+        $this->resolveTemplateResponse($template, app(TemplateImageService::class));
 
         return response()->json([
             'success' => true,
@@ -263,10 +290,14 @@ class DesignTemplateController extends Controller
     public function recoverImage(Request $request, DesignTemplate $template, ObjectStorageService $storage)
     {
         $source = $request->validate(['source' => 'required|string|max:8192'])['source'];
+        $template->loadMissing('pages');
         $pages = [$template->canvas_json, $template->back_canvas_json];
+        foreach ($template->pages as $page) {
+            $pages[] = $page->canvas_json;
+        }
         $found = false;
         array_walk_recursive($pages, static function ($value, $key) use ($source, &$found) {
-            if (in_array($key, ['src', 'source', 'originalSrc', 'sourceUrl', 'url', 'backgroundImage', 'overlayImage'], true)
+            if (in_array($key, TemplateImageService::IMAGE_KEYS, true)
                 && $value === $source) {
                 $found = true;
             }
@@ -294,8 +325,8 @@ class DesignTemplateController extends Controller
             $key = $query['key'];
         }
         abort_unless(is_string($key) && !str_contains($key, '..') &&
-            preg_match('~^(?:designer/(?:canvas-images|processed|psd-assets|photos|backgrounds|elements|frames|shapes|removed-backgrounds)|templates|images)/[^\x00-\x1f\\\\]+$~D', $key), 403);
-        $disk = $storage->resolveReadableDisk(null, $key, !preg_match('~^(designer/(canvas-images|processed|psd-assets|removed-backgrounds)|images)/~', $key));
+            preg_match('~^(?:designer/(?:canvas-images|processed|psd-assets|photos|backgrounds|elements|frames|shapes|removed-backgrounds|private-removed-backgrounds)|templates|images)/[^\x00-\x1f\\\\]+$~D', $key), 403);
+        $disk = $storage->resolveReadableDisk(null, $key, !preg_match('~^(designer/(canvas-images|processed|psd-assets|removed-backgrounds|private-removed-backgrounds)|images)/~', $key));
         abort_unless($disk && $disk !== 'local', 404);
         $mime = Storage::disk($disk)->mimeType($key);
         abort_unless(is_string($mime) && str_starts_with($mime, 'image/'), 415);
@@ -421,6 +452,20 @@ class DesignTemplateController extends Controller
                 'nullable',
                 'array',
             ],
+            'pages' => [
+                'sometimes',
+                'nullable',
+                'array',
+            ],
+            'pages.*.product_side_id' => [
+                'required_with:pages',
+                'uuid',
+                'exists:product_sides,id',
+            ],
+            'pages.*.canvas_json' => [
+                'nullable',
+                'array',
+            ],
             'thumbnail_url' => [
                 'nullable',
                 'string',
@@ -436,27 +481,13 @@ class DesignTemplateController extends Controller
         }
         unset($validated['template_json']);
 
-        if (
-            array_key_exists(
-                'canvas_json',
-                $validated
-            )
-        ) {
-            $this->ensureCanvasHasNoEmbeddedImages(
-                $validated['canvas_json']
-            );
-        }
-
-        if (
-            array_key_exists(
-                'back_canvas_json',
-                $validated
-            ) && !empty($validated['back_canvas_json'])
-        ) {
-            $this->ensureCanvasHasNoEmbeddedImages(
-                $validated['back_canvas_json']
-            );
-        }
+        $templateImages = app(TemplateImageService::class);
+        $templateImages->validatePayloadImages([
+            'canvas_json' => $validated['canvas_json'] ?? null,
+            'back_canvas_json' => $validated['back_canvas_json'] ?? null,
+            'artwork_config' => $validated['artwork_config'] ?? null,
+            'pages' => $validated['pages'] ?? null,
+        ], 'canvas_json');
 
         $categoryIds = null;
         if ($request->has('category_ids')) {
@@ -466,6 +497,9 @@ class DesignTemplateController extends Controller
             unset($validated['category_ids']);
         }
 
+        $pagesPayload = array_key_exists('pages', $validated) ? $validated['pages'] : null;
+        unset($validated['pages']);
+
         if (array_key_exists('category', $validated) && empty($validated['category']) && !empty($categoryIds)) {
             $firstCat = Category::find($categoryIds[0]);
             if ($firstCat) {
@@ -474,6 +508,7 @@ class DesignTemplateController extends Controller
         }
 
         $oldThumbnail = $template->thumbnail_url;
+        $oldStorageDisk = $template->storage_disk;
         if (
             array_key_exists(
                 'thumbnail_url',
@@ -490,27 +525,111 @@ class DesignTemplateController extends Controller
             }
         }
 
-        $template->update($validated);
+        DB::transaction(function () use ($template, $validated, $categoryIds, $pagesPayload): void {
+            $template->update($validated);
+
+            if ($categoryIds !== null) {
+                $template->categories()->sync($categoryIds);
+            }
+
+            if (is_array($pagesPayload)) {
+                $this->syncTemplatePages($template, $pagesPayload);
+            }
+        });
 
         if ($oldThumbnail && $oldThumbnail !== $template->thumbnail_url) {
-            $this->deleteThumbnailUrl($oldThumbnail, $template->storage_disk);
-        }
-
-        if ($categoryIds !== null) {
-            $template->categories()->sync($categoryIds);
+            $this->deleteThumbnailUrl($oldThumbnail, $oldStorageDisk);
         }
 
         $template->refresh();
         $template->load([
             'product:id,name,slug,print_sides,width_mm,height_mm,margin_mm,bleed_mm,safe_area_mm,print_layout,artwork_module',
+            'pages.productSide',
             'categories:id,name,slug',
         ]);
-        $this->appendDocumentSettings($template);
+        $this->resolveTemplateResponse($template, $templateImages);
 
         return response()->json([
             'success' => true,
             'message' => 'Template updated successfully.',
             'data' => $template,
+        ]);
+    }
+
+    /**
+     * Authorized admin endpoint to replace a missing or legacy image reference in a template
+     * while preserving all Fabric.js canvas properties, transforms, layers, and print settings.
+     */
+    public function repairImages(
+        Request $request,
+        DesignTemplate $template,
+        TemplateImageService $templateImages
+    ): JsonResponse {
+        $validated = $request->validate([
+            'target_source' => ['required', 'string', 'max:8192'],
+            'file' => ['required_without:replacement_url', 'nullable', 'file', 'mimes:png,jpg,jpeg,webp,gif,svg', 'max:51200'],
+            'replacement_url' => ['required_without:file', 'nullable', 'string', 'max:4096'],
+            'visibility' => ['nullable', 'string', 'in:public,private'],
+        ]);
+
+        $targetSource = trim((string) $validated['target_source']);
+        $replacementDisk = null;
+        $replacementKey = null;
+
+        if ($request->hasFile('file')) {
+            $stored = $templateImages->storeRepairReplacementFile(
+                $request->file('file'),
+                $validated['visibility'] ?? 'public'
+            );
+            $replacementUrl = $stored['url'];
+            $replacementDisk = $stored['disk'];
+            $replacementKey = $stored['key'];
+        } else {
+            $replacementUrl = trim((string) $validated['replacement_url']);
+            $issue = $templateImages->validateSingleReference(['value' => $replacementUrl], requireStorageExistence: true);
+            if ($issue !== null) {
+                throw ValidationException::withMessages([
+                    'replacement_url' => [$issue['message']],
+                ]);
+            }
+            $extracted = $templateImages->extractStorageKeyFromReference($replacementUrl);
+            $replacementKey = $extracted['key'] ?? null;
+        }
+
+        $result = $templateImages->repairTemplateImageReference(
+            template: $template,
+            targetSource: $targetSource,
+            replacementUrl: $replacementUrl,
+            replacementDisk: $replacementDisk,
+            replacementKey: $replacementKey
+        );
+
+        if ($result['replaced_count'] === 0) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Target image reference was not found in this template.',
+            ], 404);
+        }
+
+        $template->refresh();
+        $template->load([
+            'product:id,name,slug,print_sides,width_mm,height_mm,margin_mm,bleed_mm,safe_area_mm,print_layout,artwork_module',
+            'pages.productSide',
+            'categories:id,name,slug',
+        ]);
+        $this->resolveTemplateResponse($template, $templateImages);
+
+        return response()->json([
+            'success' => true,
+            'message' => "Replaced {$result['replaced_count']} image reference(s) while preserving template design properties.",
+            'data' => $template,
+            'repair' => [
+                'replaced_count' => $result['replaced_count'],
+                'updated_fields' => $result['updated_fields'],
+                'replacement_url' => $replacementUrl,
+                'storage_disk' => $replacementDisk,
+                'storage_key' => $replacementKey,
+            ],
         ]);
     }
 
@@ -666,99 +785,58 @@ class DesignTemplateController extends Controller
     }
 
     /**
-     * Reject Base64 images embedded in Fabric canvas JSON.
+     * Sync template page canvas records inside an active DB transaction.
      *
-     * Artwork image files must be stored in local storage,
-     * Cloudflare R2 or S3. Only their URLs belong in JSON.
+     * @param array<int, array<string, mixed>> $pagesPayload
      */
-    private function ensureCanvasHasNoEmbeddedImages(
-        array $canvasJson
-    ): void {
-        $encoded = json_encode(
-            $canvasJson,
-            JSON_UNESCAPED_SLASHES
-        );
-
-        if ($encoded === false) {
-            throw ValidationException::withMessages([
-                'canvas_json' => [
-                    'Canvas JSON could not be encoded.',
+    private function syncTemplatePages(DesignTemplate $template, array $pagesPayload): void
+    {
+        $keepSideIds = [];
+        foreach ($pagesPayload as $page) {
+            if (!is_array($page) || empty($page['product_side_id'])) {
+                continue;
+            }
+            $sideId = (string) $page['product_side_id'];
+            $keepSideIds[] = $sideId;
+            $canvas = $page['canvas_json'] ?? ['version' => '6.0.0', 'objects' => []];
+            DesignTemplatePage::updateOrCreate(
+                [
+                    'design_template_id' => $template->id,
+                    'product_side_id' => $sideId,
                 ],
-            ]);
+                [
+                    'canvas_json' => $canvas,
+                ]
+            );
         }
 
-        array_walk_recursive($canvasJson, static function ($value, $key) {
-            if (is_string($value) && in_array($key, ['src', 'source', 'originalSrc', 'sourceUrl',
-                'processedUrl', 'url', 'backgroundImage', 'overlayImage'], true)
-                && preg_match('~https://api\.magnific\.com/v1/ai/beta/images/download/~i', rawurldecode($value))) {
-                throw ValidationException::withMessages([
-                    'canvas_json' => ['Upload the temporary Magnific image before saving this template.'],
-                ]);
-            }
-        });
-
-        array_walk_recursive($canvasJson, function ($value, $key) {
-            if (!is_string($value) || !in_array($key, ['src', 'originalSrc', 'sourceUrl',
-                'processedUrl', 'backgroundImage', 'overlayImage'], true)) {
-                return;
-            }
-
-            if (preg_match('~^https?://~i', $value) && !$this->isDurableImageUrl($value)) {
-                throw ValidationException::withMessages([
-                    'canvas_json' => ['Store each image in application storage before saving this template.'],
-                ]);
-            }
-        });
-
-        if (
-            str_contains(
-                $encoded,
-                'data:image/'
-            ) ||
-            str_contains(
-                $encoded,
-                'blob:'
-            )
-        ) {
-            throw ValidationException::withMessages([
-                'canvas_json' => [
-                    'Canvas images must use uploaded file URLs. Base64 and blob: images cannot be stored inside canvas JSON.',
-                ],
-            ]);
+        if (empty($keepSideIds)) {
+            $template->pages()->delete();
+        } else {
+            $template->pages()->whereNotIn('product_side_id', $keepSideIds)->delete();
         }
     }
 
-    private function isDurableImageUrl(string $url): bool
+    /**
+     * Append document settings and resolve authorized private storage URLs transiently on read.
+     */
+    private function resolveTemplateResponse(DesignTemplate $template, TemplateImageService $templateImages): void
     {
-        $r2PublicUrl = rtrim((string) config('filesystems.disks.r2_public.url'), '/');
-        if ($r2PublicUrl !== '' && str_starts_with($url, $r2PublicUrl . '/')) {
-            return true;
-        }
+        $this->appendDocumentSettings($template);
 
-        $parts = parse_url($url);
-        if (!is_array($parts) || empty($parts['host'])) {
-            return false;
+        if (is_array($template->canvas_json)) {
+            $template->canvas_json = $templateImages->resolveCanvasForResponse($template->canvas_json, authorizePrivate: true);
         }
-
-        if (str_ends_with(strtolower($parts['host']), '.r2.dev')) {
-            return true;
+        if (is_array($template->back_canvas_json)) {
+            $template->back_canvas_json = $templateImages->resolveCanvasForResponse($template->back_canvas_json, authorizePrivate: true);
         }
-
-        $path = rawurldecode((string) ($parts['path'] ?? ''));
-        if (preg_match('~^/(?:api/v1/)?storage/|^/public/storage/~i', $path) ||
-            preg_match('~^/(?:api/v1/)?designer/removed-backgrounds/[^/]+$~i', $path)) {
-            return true;
+        if ($template->relationLoaded('pages')) {
+            foreach ($template->pages as $page) {
+                if (is_array($page->canvas_json)) {
+                    $page->canvas_json = $templateImages->resolveCanvasForResponse($page->canvas_json, authorizePrivate: true);
+                }
+            }
         }
-
-        $isFirstPartyHost = preg_match('~(^|\.)(?:erryimprints|printecommerce)\.com\.au$~i', $parts['host']) ||
-            in_array(strtolower($parts['host']), ['localhost', '127.0.0.1'], true);
-        if (!$isFirstPartyHost || !str_ends_with(strtolower($path), '/designer/proxy-image')) {
-            return false;
-        }
-
-        parse_str((string) ($parts['query'] ?? ''), $query);
-        $storagePath = rawurldecode((string) ($query['path'] ?? ''));
-        return preg_match('~^/(?:api/v1/)?storage/|^/public/storage/~i', $storagePath) === 1;
     }
 
     /**
