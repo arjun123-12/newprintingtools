@@ -65,6 +65,11 @@ export interface FoldingPricingConfig {
   options: Record<string, FoldingOptionConfig> | FoldingOptionConfig[];
 }
 
+export interface LaminationPricingConfig {
+  enabled: boolean;
+  price_per_unit: number | '';
+}
+
 export interface PrintingPricingTier {
   id?: string;
   quantity: number | '';
@@ -195,6 +200,7 @@ export interface ProductArtworkModule {
   shape: 'rectangle' | 'rounded_rectangle' | 'circle' | 'oval' | 'pill' | 'custom_die_cut';
   cut_line_color: string;
   customer_note: string;
+  customer_size?: { enabled: boolean; min_width_mm: number; max_width_mm: number; min_height_mm: number; max_height_mm: number };
   auto_resize?: ProductAutoResizeConfig;
 }
 
@@ -239,6 +245,7 @@ export interface ProductFormData {
   weight_pricing?: WeightPricingConfig | null;
   pricing_tiers: PricingTierItem[];
   folding_pricing?: FoldingPricingConfig | null;
+  lamination_pricing?: LaminationPricingConfig | null;
   printing_pricing?: PrintingPricingConfig | null;
 
   // 7. Dynamic Sides & Physical Specifications

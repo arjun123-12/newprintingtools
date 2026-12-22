@@ -2612,13 +2612,21 @@ export default function Designer({
         const prod = json?.data || json;
         if (!prod || !isMounted) return;
 
-        const resolvedWidth = prod.width_mm ? Number(prod.width_mm) : (prod.print_layout?.width || 90);
-        const resolvedHeight = prod.height_mm ? Number(prod.height_mm) : (prod.print_layout?.height || 50);
+        const requestedWidth = Number(new URLSearchParams(window.location.search).get('widthMm'));
+        const requestedHeight = Number(new URLSearchParams(window.location.search).get('heightMm'));
+        const sizeConfig = prod.artwork_module?.customer_size;
+        const customSizeAllowed = Boolean(sizeConfig?.enabled
+          && requestedWidth >= Number(sizeConfig.min_width_mm) && requestedWidth <= Number(sizeConfig.max_width_mm)
+          && requestedHeight >= Number(sizeConfig.min_height_mm) && requestedHeight <= Number(sizeConfig.max_height_mm));
+        const resolvedWidth = customSizeAllowed ? requestedWidth : (prod.width_mm ? Number(prod.width_mm) : (prod.print_layout?.width || 90));
+        const resolvedHeight = customSizeAllowed ? requestedHeight : (prod.height_mm ? Number(prod.height_mm) : (prod.print_layout?.height || 50));
         const resolvedBleed = prod.bleed_mm !== undefined ? Number(prod.bleed_mm) : (prod.print_layout?.outerBleed?.top ?? 3);
         const resolvedSafe = prod.safe_area_mm !== undefined ? Number(prod.safe_area_mm) : (prod.print_layout?.safeMargin?.top ?? 3);
         const resolvedMargin = prod.margin_mm !== undefined ? Number(prod.margin_mm) : resolvedSafe;
         const resolvedSides = (prod.print_sides || 'front') as PrintSides;
-        const resolvedPrintLayout = prod.print_layout || null;
+        const resolvedPrintLayout = prod.print_layout
+          ? (customSizeAllowed ? { ...prod.print_layout, width: resolvedWidth, height: resolvedHeight } : prod.print_layout)
+          : null;
         const artworkModule = prod.artwork_module?.enabled ? prod.artwork_module : null;
         setProductArtworkModule(artworkModule);
         setProductName(prod.name || '');

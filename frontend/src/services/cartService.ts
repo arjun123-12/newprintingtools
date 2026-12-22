@@ -30,6 +30,12 @@ export interface CartItemData {
   fixed_quantity?: boolean;
   quantity_step?: number;
   selected_options: Record<string, any>;
+  lamination?: {
+    enabled: boolean;
+    selected: boolean;
+    price_per_unit_ex_gst: number;
+    charge_ex_gst: number;
+  };
   artwork_id?: string | null;
   artwork?: CartItemArtwork | null;
   unit_price_ex_gst: number;

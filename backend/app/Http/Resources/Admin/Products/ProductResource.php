@@ -91,6 +91,7 @@ class ProductResource extends JsonResource
             'artwork_module' => $this->artwork_module,
             'print_layout' => $this->print_layout,
             'folding_pricing' => $this->folding_pricing,
+            'lamination_pricing' => $this->lamination_pricing,
             'packaging' => $this->packaging,
             'printing_pricing' => $this->printing_pricing,
 

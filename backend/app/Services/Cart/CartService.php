@@ -72,7 +72,7 @@ class CartService
 
         $cart->load([
             'items' => fn ($q) => $q->latest('updated_at'),
-            'items.product:id,name,slug',
+            'items.product:id,name,slug,min_quantity,printing_pricing,lamination_pricing',
             'items.artwork:id,name,thumbnail_url,width_px,height_px,dpi,unit,document_settings,design_template_id',
         ]);
 
@@ -86,7 +86,7 @@ class CartService
     {
         $cart->loadMissing([
             'items' => fn ($q) => $q->latest('updated_at'),
-            'items.product:id,name,slug,min_quantity,printing_pricing',
+            'items.product:id,name,slug,min_quantity,printing_pricing,lamination_pricing',
             'items.artwork:id,name,thumbnail_url,width_px,height_px,dpi,unit,document_settings,design_template_id',
         ]);
 
@@ -109,6 +109,10 @@ class CartService
                 $mode = $printing['mode'] ?? null;
                 $fixedQuantity = ($mode === null || $mode === 'paper') && !empty($printing['enabled'])
                     && (!empty($printing['options']) || !empty($printing['gsm_options']));
+                $laminationConfig = $item->product?->lamination_pricing ?? [];
+                $laminationEnabled = is_array($laminationConfig) && !empty($laminationConfig['enabled']);
+                $laminationSelected = filter_var(($item->selected_options ?? [])['lamination'] ?? false, FILTER_VALIDATE_BOOLEAN);
+                $laminationPerUnit = max(0, (float) ($laminationConfig['price_per_unit'] ?? 0));
                 return [
                     'id' => $item->id,
                     'cart_id' => $item->cart_id,
@@ -119,6 +123,14 @@ class CartService
                     'fixed_quantity' => $fixedQuantity,
                     'quantity_step' => in_array($mode, ['quantity', 'square_metre'], true) ? 1 : 50,
                     'selected_options' => $item->selected_options ?? [],
+                    'lamination' => [
+                        'enabled' => $laminationEnabled,
+                        'selected' => $laminationEnabled && $laminationSelected,
+                        'price_per_unit_ex_gst' => round($laminationPerUnit, 4),
+                        'charge_ex_gst' => $laminationEnabled && $laminationSelected
+                            ? round($laminationPerUnit * $item->quantity, 2)
+                            : 0,
+                    ],
                     'artwork_id' => $item->artwork_id,
                     'artwork' => $item->artwork,
                     'unit_price_ex_gst' => (float) $item->unit_price_ex_gst,
@@ -151,6 +163,7 @@ class CartService
                 'product_id' => ["The product '{$product->name}' is currently unavailable for order."],
             ]);
         }
+        $this->ensureRequiredCustomerSize($product, $selectedOptions);
 
         // Verify artwork if provided
         if ($artworkId) {
@@ -202,7 +215,7 @@ class CartService
                 'total_inc_gst' => $newPriceData['total_inc_gst'],
             ]);
 
-            $existingItem->load(['product:id,name,slug', 'artwork:id,name,thumbnail_url,width_px,height_px,dpi,unit,document_settings,design_template_id']);
+            $existingItem->load(['product:id,name,slug,min_quantity,printing_pricing,lamination_pricing', 'artwork:id,name,thumbnail_url,width_px,height_px,dpi,unit,document_settings,design_template_id']);
             return $existingItem;
         }
 
@@ -219,7 +232,7 @@ class CartService
             'total_inc_gst' => $priceData['total_inc_gst'],
         ]);
 
-        $item->load(['product:id,name,slug', 'artwork:id,name,thumbnail_url,width_px,height_px,dpi,unit,document_settings,design_template_id']);
+        $item->load(['product:id,name,slug,min_quantity,printing_pricing,lamination_pricing', 'artwork:id,name,thumbnail_url,width_px,height_px,dpi,unit,document_settings,design_template_id']);
         $cart->touch();
 
         return $item;
@@ -307,6 +320,7 @@ class CartService
 
         $quantity = max(1, $quantity);
         $options = $selectedOptions ?? $item->selected_options ?? [];
+        $this->ensureRequiredCustomerSize(Product::findOrFail($item->product_id), $options);
 
         $priceData = $this->pricingCalculator->calculate([
             'product_id' => $item->product_id,
@@ -323,10 +337,20 @@ class CartService
             'total_inc_gst' => $priceData['total_inc_gst'],
         ]);
 
-        $item->load(['product:id,name,slug', 'artwork:id,name,thumbnail_url,width_px,height_px,dpi,unit,document_settings,design_template_id']);
+        $item->load(['product:id,name,slug,min_quantity,printing_pricing,lamination_pricing', 'artwork:id,name,thumbnail_url,width_px,height_px,dpi,unit,document_settings,design_template_id']);
         $cart->touch();
 
         return $item;
+    }
+
+    private function ensureRequiredCustomerSize(Product $product, array $options): void
+    {
+        $config = $product->artwork_module['customer_size'] ?? null;
+        if (!empty($config['enabled']) && (!isset($options['width_mm'], $options['height_mm']))) {
+            throw ValidationException::withMessages([
+                'selected_options' => 'Choose a width and height before adding this product to the cart.',
+            ]);
+        }
     }
 
     /**

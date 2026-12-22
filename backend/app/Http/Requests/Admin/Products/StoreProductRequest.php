@@ -44,6 +44,12 @@ class StoreProductRequest extends FormRequest
             'artwork_module.shape' => ['nullable', 'string', 'in:rectangle,rounded_rectangle,circle,oval,pill,custom_die_cut'],
             'artwork_module.cut_line_color' => ['nullable', 'string', 'max:20'],
             'artwork_module.customer_note' => ['nullable', 'string', 'max:500'],
+            'artwork_module.customer_size' => ['nullable', 'array'],
+            'artwork_module.customer_size.enabled' => ['nullable', 'boolean'],
+            'artwork_module.customer_size.min_width_mm' => ['required_if:artwork_module.customer_size.enabled,1', 'numeric', 'gt:0', 'max:20000'],
+            'artwork_module.customer_size.max_width_mm' => ['required_if:artwork_module.customer_size.enabled,1', 'numeric', 'gt:0', 'max:20000', 'gte:artwork_module.customer_size.min_width_mm'],
+            'artwork_module.customer_size.min_height_mm' => ['required_if:artwork_module.customer_size.enabled,1', 'numeric', 'gt:0', 'max:20000'],
+            'artwork_module.customer_size.max_height_mm' => ['required_if:artwork_module.customer_size.enabled,1', 'numeric', 'gt:0', 'max:20000', 'gte:artwork_module.customer_size.min_height_mm'],
             'artwork_module.auto_resize' => ['nullable', 'array'],
             'artwork_module.auto_resize.enabled' => ['nullable', 'boolean'],
             'artwork_module.auto_resize.allow_custom_size' => ['nullable', 'boolean'],
@@ -153,6 +159,11 @@ class StoreProductRequest extends FormRequest
             'folding_pricing.additional_charge' => ['nullable', 'numeric', 'min:0'],
             'folding_pricing.tiers' => ['nullable', 'array'],
             'folding_pricing.options' => ['nullable', 'array'],
+
+            // Optional lamination finish priced per copy.
+            'lamination_pricing' => ['nullable', 'array'],
+            'lamination_pricing.enabled' => ['nullable', 'boolean'],
+            'lamination_pricing.price_per_unit' => ['nullable', 'numeric', 'min:0'],
 
             // Printing Configuration Pricing (Fixed-total quantity tiers)
             'printing_pricing' => ['nullable', 'array'],

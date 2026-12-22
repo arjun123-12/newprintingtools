@@ -11,6 +11,7 @@ import {
   Loader2,
   LayoutTemplate,
   Search,
+  Ruler,
 } from 'lucide-react';
 import { apiClient } from '@/services/api/client';
 import { API_ENDPOINTS } from '@/services/api/endpoints';
@@ -27,8 +28,10 @@ interface ProductDetail {
   display_price?: number | string;
   price?: number | string;
   images?: { id: string; url: string; is_primary?: boolean }[];
-  artwork_module?: { type?: string };
+  artwork_module?: { type?: string; customer_size?: { enabled?: boolean; min_width_mm?: number; max_width_mm?: number; min_height_mm?: number; max_height_mm?: number } };
   min_quantity?: number;
+  width_mm?: number | null;
+  height_mm?: number | null;
   printing_pricing?: { mode?: string };
 }
 
@@ -62,6 +65,9 @@ export default function ProductDetailPage({ params }: ProductDetailPageProps) {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [style, setStyle] = useState('');
+  const [pendingEditorUrl, setPendingEditorUrl] = useState<string | null>(null);
+  const [customWidth, setCustomWidth] = useState('');
+  const [customHeight, setCustomHeight] = useState('');
 
   const { data: product, isLoading: loading, error: queryError } = useQuery({
     queryKey: ['public-product', slug],
@@ -110,6 +116,27 @@ export default function ProductDetailPage({ params }: ProductDetailPageProps) {
     const matchesStyle = !style || template.name.toLowerCase().includes(style.toLowerCase());
     return matchesSearch && matchesStyle;
   }), [templates, search, style]);
+  const customerSize = product?.artwork_module?.customer_size;
+  const openEditor = (url: string) => {
+    if (!customerSize?.enabled) {
+      window.location.href = url;
+      return;
+    }
+    setCustomWidth(String(product?.width_mm || customerSize.min_width_mm || ''));
+    setCustomHeight(String(product?.height_mm || customerSize.min_height_mm || ''));
+    setPendingEditorUrl(url);
+  };
+  const continueToEditor = () => {
+    if (!pendingEditorUrl || !customerSize) return;
+    const width = Number(customWidth);
+    const height = Number(customHeight);
+    if (!(width >= Number(customerSize.min_width_mm) && width <= Number(customerSize.max_width_mm)
+      && height >= Number(customerSize.min_height_mm) && height <= Number(customerSize.max_height_mm))) return;
+    const url = new URL(pendingEditorUrl, window.location.origin);
+    url.searchParams.set('widthMm', String(width));
+    url.searchParams.set('heightMm', String(height));
+    window.location.href = `${url.pathname}${url.search}`;
+  };
 
   if (loading) {
     return (
@@ -166,14 +193,15 @@ export default function ProductDetailPage({ params }: ProductDetailPageProps) {
       <section className="mx-auto max-w-[1500px] px-4 py-6 sm:px-6 lg:px-8">
         {templatesError && <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">Templates could not be loaded right now. Please refresh and try again.</div>}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-          <Link href={`/design/${product.id}`} aria-label={`Create a blank ${product.name}`} className={`group flex ${['sticker', 'label'].includes(product.artwork_module?.type ?? '') ? 'aspect-square' : 'aspect-[1.75]'} flex-col items-center justify-center rounded-xl border border-slate-300 bg-[#f2f3f5] text-slate-600 transition hover:border-violet-300 hover:bg-violet-50 hover:shadow-md`}>
+          <Link href={`/design/${product.id}`} onClick={e => { if (customerSize?.enabled) { e.preventDefault(); openEditor(`/design/${product.id}`); } }} aria-label={`Create a blank ${product.name}`} className={`group flex ${['sticker', 'label'].includes(product.artwork_module?.type ?? '') ? 'aspect-square' : 'aspect-[1.75]'} flex-col items-center justify-center rounded-xl border border-slate-300 bg-[#f2f3f5] text-slate-600 transition hover:border-violet-300 hover:bg-violet-50 hover:shadow-md`}>
             <span className="text-2xl font-light">+</span><span className="mt-1 px-3 text-center text-[11px] font-medium text-slate-700">Create a blank {product.name}</span>
           </Link>
           {templatesLoading ? Array.from({ length: 10 }, (_, index) => <div key={`skeleton-${index}`} className="aspect-[1.75] animate-pulse rounded-xl border border-slate-200 bg-white" aria-label="Loading template" />) : filteredTemplates.map(template => {
             const cfg = template.artwork_config || {};
             const dims = cfg.width && cfg.height ? `${cfg.width} × ${cfg.height} ${cfg.unit || 'mm'}` : null;
-            return <Link key={template.id} data-template-editor onClick={() => {
+            return <Link key={template.id} data-template-editor onClick={(e) => {
               queryClient.setQueryData(['template-opening-preview', template.id], template.thumbnail_url ?? null);
+              if (customerSize?.enabled) { e.preventDefault(); openEditor(`/design/${product.id}?templateId=${encodeURIComponent(template.id)}`); }
             }} href={`/design/${product.id}?templateId=${encodeURIComponent(template.id)}`} aria-label={`Open ${template.name}`} className={`group relative block ${cfg.width && cfg.width === cfg.height ? 'aspect-square' : 'aspect-[1.75]'} overflow-hidden rounded-xl border border-slate-200 bg-white transition hover:-translate-y-0.5 hover:border-violet-300 hover:shadow-lg`}>
               {template.thumbnail_url ? <img src={template.thumbnail_url} alt={template.name} className="h-full w-full object-contain transition duration-300 group-hover:scale-[1.03]" loading="lazy" decoding="async" /> : <div className="flex h-full flex-col items-center justify-center gap-2 bg-white text-slate-400"><LayoutTemplate className="h-8 w-8" /><span className="px-3 text-center text-xs font-medium">{template.name}</span></div>}
               <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 via-black/25 to-transparent px-3 pb-2 pt-8 opacity-0 transition group-hover:opacity-100"><p className="truncate text-xs font-semibold text-white">{template.name}</p></div>
@@ -183,6 +211,17 @@ export default function ProductDetailPage({ params }: ProductDetailPageProps) {
         </div>
         {!templatesLoading && !templatesError && filteredTemplates.length === 0 && <div className="mt-8 text-center text-sm text-slate-500">{search || style ? 'No templates match your filters.' : 'No pre-designed templates are available yet. Start with a blank design.'}</div>}
       </section>
+      {pendingEditorUrl && customerSize && <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/50 p-4" role="dialog" aria-modal="true" aria-labelledby="custom-size-title">
+        <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl">
+          <div className="mb-4 flex items-center gap-2"><Ruler className="h-5 w-5 text-violet-600"/><h2 id="custom-size-title" className="text-lg font-bold">Choose your print size</h2></div>
+          <p className="mb-4 text-sm text-slate-600">Enter dimensions in millimetres. Allowed: {customerSize.min_width_mm}–{customerSize.max_width_mm} mm wide and {customerSize.min_height_mm}–{customerSize.max_height_mm} mm high.</p>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="text-xs font-semibold">Width (mm)<input type="number" min={customerSize.min_width_mm} max={customerSize.max_width_mm} value={customWidth} onChange={e => setCustomWidth(e.target.value)} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label>
+            <label className="text-xs font-semibold">Height (mm)<input type="number" min={customerSize.min_height_mm} max={customerSize.max_height_mm} value={customHeight} onChange={e => setCustomHeight(e.target.value)} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label>
+          </div>
+          <div className="mt-5 flex justify-end gap-2"><button type="button" onClick={() => setPendingEditorUrl(null)} className="rounded-lg border px-4 py-2 text-sm">Cancel</button><button type="button" onClick={continueToEditor} disabled={!(Number(customWidth) >= Number(customerSize.min_width_mm) && Number(customWidth) <= Number(customerSize.max_width_mm) && Number(customHeight) >= Number(customerSize.min_height_mm) && Number(customHeight) <= Number(customerSize.max_height_mm))} className="rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">Continue to editor</button></div>
+        </div>
+      </div>}
     </main>
   );
 }

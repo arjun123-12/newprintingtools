@@ -93,6 +93,7 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
   const [quantityTiers, setQuantityTiers] = useState<number[]>([]);
   const [areaWidth, setAreaWidth] = useState('');
   const [areaHeight, setAreaHeight] = useState('');
+  const [customerSizeEnabled, setCustomerSizeEnabled] = useState(false);
   const [areaSizes, setAreaSizes] = useState<AreaSizeConfiguration[]>([]);
   const [selectedGsmId, setSelectedGsmId] = useState<string>('');
   const [gsmOptions, setGsmOptions] = useState<any[]>([]);
@@ -101,6 +102,9 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
   const [printingOptions, setPrintingOptions] = useState<any[]>([]);
   const [selectedFolding, setSelectedFolding] = useState<string>('no_fold');
   const [foldingOptions, setFoldingOptions] = useState<any[]>([]);
+  const [laminationEnabled, setLaminationEnabled] = useState(false);
+  const [laminationPricePerUnit, setLaminationPricePerUnit] = useState(0);
+  const [selectedLamination, setSelectedLamination] = useState(false);
   const [pricing, setPricing] = useState<{
     subtotalExGst: number;
     gstAmount: number;
@@ -109,6 +113,7 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
     printingPrice?: number;
     foldingCharge?: number;
     foldingName?: string;
+    laminationCharge?: number;
     sideCount?: number;
   } | null>(null);
 
@@ -135,6 +140,8 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
       setPrintingSide(standalone.defaultPrintingSide);
       setFoldingOptions(standalone.foldingOptions);
       setSelectedFolding(standalone.defaultFolding);
+      setLaminationEnabled(false);
+      setSelectedLamination(false);
       return;
     }
 
@@ -147,6 +154,11 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
         if (!p) throw new Error('Product configuration is unavailable.');
         if (!isMounted) return;
 
+        const lamination = p.lamination_pricing;
+        setLaminationEnabled(Boolean(lamination?.enabled));
+        setLaminationPricePerUnit(Math.max(0, Number(lamination?.price_per_unit) || 0));
+        setSelectedLamination(false);
+
         const printing = p.printing_pricing;
         const mode: ProductPricingMode | undefined = printing?.mode;
         const usesPaper = !mode || mode === 'paper';
@@ -158,8 +170,16 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
         setQuantityTiers(tiers.map((tier) => Number(tier.minQuantity))
           .filter((value) => Number.isInteger(value) && value >= minimum)
           .sort((a, b) => a - b));
-        setAreaWidth(p.width_mm ? String(p.width_mm) : '');
-        setAreaHeight(p.height_mm ? String(p.height_mm) : '');
+        const searchParams = new URLSearchParams(window.location.search);
+        const requestedWidth = Number(searchParams.get('widthMm'));
+        const requestedHeight = Number(searchParams.get('heightMm'));
+        const sizeConfig = p.artwork_module?.customer_size;
+        setCustomerSizeEnabled(Boolean(sizeConfig?.enabled));
+        const customSizeAllowed = Boolean(sizeConfig?.enabled
+          && requestedWidth >= Number(sizeConfig.min_width_mm) && requestedWidth <= Number(sizeConfig.max_width_mm)
+          && requestedHeight >= Number(sizeConfig.min_height_mm) && requestedHeight <= Number(sizeConfig.max_height_mm));
+        setAreaWidth(customSizeAllowed ? String(requestedWidth) : (p.width_mm ? String(p.width_mm) : ''));
+        setAreaHeight(customSizeAllowed ? String(requestedHeight) : (p.height_mm ? String(p.height_mm) : ''));
         const configuredSizes: AreaSizeConfiguration[] = Array.isArray(printing?.sqm_pricing?.sizes) ? printing.sqm_pricing.sizes : [];
         setAreaSizes(mode === 'square_metre' ? configuredSizes.filter((size) =>
           size.name && Number(size.width_mm) > 0 && Number(size.height_mm) > 0) : []);
@@ -289,10 +309,11 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
   const selectedOptions = React.useMemo(() => ({
     ...(selectedGsmId ? { gsm_id: selectedGsmId } : {}),
     ...(!usesCustomQuantity ? { paper_stock: activeGsmObj?.name || activeGsmObj?.stock_name || 'Standard' } : {}),
-    ...(pricingMode === 'square_metre' ? { width_mm: Number(areaWidth), height_mm: Number(areaHeight) } : {}),
+    ...(pricingMode === 'square_metre' || customerSizeEnabled ? { width_mm: Number(areaWidth), height_mm: Number(areaHeight) } : {}),
     ...(effectivePrintingSide ? { printing_side_id: effectivePrintingSide } : {}),
     ...(selectedFolding && selectedFolding !== 'no_fold' ? { folding_style: selectedFolding } : {}),
-  }), [activeGsmObj, selectedGsmId, effectivePrintingSide, selectedFolding, usesCustomQuantity, pricingMode, areaWidth, areaHeight]);
+    ...(laminationEnabled ? { lamination: selectedLamination } : {}),
+  }), [activeGsmObj, selectedGsmId, effectivePrintingSide, selectedFolding, usesCustomQuantity, pricingMode, areaWidth, areaHeight, customerSizeEnabled, laminationEnabled, selectedLamination]);
 
   const quoteKey = JSON.stringify([productId, quantity, selectedOptions]);
   const validQuantity = usesCustomQuantity
@@ -345,6 +366,7 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
             printingPrice: Number(d.base_printing_subtotal_ex_gst ?? d.subtotal_ex_gst),
             foldingCharge: Number(foldingDetails.charge_ex_gst ?? foldingDetails.folding_charge ?? 0),
             foldingName: foldingDetails.style_name || activeFoldingObj?.name,
+            laminationCharge: Number(d.lamination_details?.charge_ex_gst ?? 0),
             sideCount: isDoubleSidedPrintingOption({
               ...printingDetails,
               name: printingDetails.option_name || currentPrintingConfig?.name,
@@ -418,6 +440,7 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
         ...(activeGsmObj?.name ? { gsm_name: activeGsmObj.name } : {}),
         ...(currentPrintingConfig?.name ? { printing_side_name: currentPrintingConfig.name } : {}),
         ...(selectedOptions.folding_style && activeFoldingObj?.name ? { folding_name: activeFoldingObj.name } : {}),
+        ...(laminationEnabled ? { lamination_name: selectedLamination ? 'With lamination' : 'Without lamination' } : {}),
       };
 
       await cartService.addItem({
@@ -707,6 +730,35 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
                 </div>
               )}
 
+              {laminationEnabled && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">Lamination</label>
+                    <span className="text-[10px] text-slate-400">Optional finishing</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {[
+                      { selected: false, title: 'Without lamination', price: 'Included' },
+                      { selected: true, title: 'Add lamination', price: `+$${laminationPricePerUnit.toFixed(4)} / item ex GST` },
+                    ].map((option) => (
+                      <button
+                        key={option.title}
+                        type="button"
+                        onClick={() => setSelectedLamination(option.selected)}
+                        className={`flex items-center justify-between rounded-xl border p-2.5 text-left text-xs transition ${
+                          selectedLamination === option.selected
+                            ? 'border-sky-500 bg-sky-50 text-sky-900 ring-1 ring-sky-500'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span className="font-semibold">{option.title}</span>
+                        <span className="ml-2 text-[10px] text-slate-500">{option.price}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Authoritative Live Pricing Breakdown */}
               <div className="p-4 rounded-2xl bg-slate-900 text-white space-y-2.5">
                 <div className="flex items-center justify-between border-b border-slate-800 pb-2">
@@ -739,6 +791,13 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
                   <div className="flex items-center justify-between text-xs text-amber-300">
                     <span>Folding ({currentPrice.foldingName || 'Finishing'}):</span>
                     <span className="font-semibold">+${currentPrice.foldingCharge.toFixed(2)}</span>
+                  </div>
+                )}
+
+                {laminationEnabled && selectedLamination && currentPrice && (
+                  <div className="flex items-center justify-between text-xs text-amber-300">
+                    <span>Lamination ({quantity.toLocaleString()} items):</span>
+                    <span className="font-semibold">+${(currentPrice.laminationCharge ?? 0).toFixed(2)}</span>
                   </div>
                 )}
 

@@ -98,6 +98,12 @@ class UpdateProductRequest extends FormRequest
             'artwork_module.shape' => ['sometimes', 'nullable', 'string', 'in:rectangle,rounded_rectangle,circle,oval,pill,custom_die_cut'],
             'artwork_module.cut_line_color' => ['sometimes', 'nullable', 'string', 'max:20'],
             'artwork_module.customer_note' => ['sometimes', 'nullable', 'string', 'max:500'],
+            'artwork_module.customer_size' => ['sometimes', 'nullable', 'array'],
+            'artwork_module.customer_size.enabled' => ['sometimes', 'boolean'],
+            'artwork_module.customer_size.min_width_mm' => ['sometimes', 'required_if:artwork_module.customer_size.enabled,1', 'numeric', 'gt:0', 'max:20000'],
+            'artwork_module.customer_size.max_width_mm' => ['sometimes', 'required_if:artwork_module.customer_size.enabled,1', 'numeric', 'gt:0', 'max:20000', 'gte:artwork_module.customer_size.min_width_mm'],
+            'artwork_module.customer_size.min_height_mm' => ['sometimes', 'required_if:artwork_module.customer_size.enabled,1', 'numeric', 'gt:0', 'max:20000'],
+            'artwork_module.customer_size.max_height_mm' => ['sometimes', 'required_if:artwork_module.customer_size.enabled,1', 'numeric', 'gt:0', 'max:20000', 'gte:artwork_module.customer_size.min_height_mm'],
             'artwork_module.auto_resize' => ['sometimes', 'nullable', 'array'],
             'artwork_module.auto_resize.enabled' => ['sometimes', 'boolean'],
             'artwork_module.auto_resize.allow_custom_size' => ['sometimes', 'boolean'],
@@ -264,6 +270,11 @@ class UpdateProductRequest extends FormRequest
             'folding_pricing.additional_charge' => ['sometimes', 'nullable', 'numeric', 'min:0'],
             'folding_pricing.tiers' => ['sometimes', 'nullable', 'array'],
             'folding_pricing.options' => ['sometimes', 'nullable', 'array'],
+
+            // Optional lamination finish priced per copy.
+            'lamination_pricing' => ['sometimes', 'nullable', 'array'],
+            'lamination_pricing.enabled' => ['sometimes', 'nullable', 'boolean'],
+            'lamination_pricing.price_per_unit' => ['sometimes', 'nullable', 'numeric', 'min:0'],
 
             // Printing Configuration Pricing (Fixed-total quantity tiers)
             'printing_pricing' => ['sometimes', 'nullable', 'array'],

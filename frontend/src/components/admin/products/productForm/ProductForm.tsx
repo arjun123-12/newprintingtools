@@ -82,6 +82,7 @@ const defaultInitialForm: ProductFormData = {
     tiers: [],
   },
   folding_pricing: null,
+  lamination_pricing: { enabled: false, price_per_unit: 0 },
   printing_pricing: { mode: 'quantity', enabled: false, options: [] },
   sides_count: 1,
   sides: [
@@ -105,6 +106,7 @@ const defaultInitialForm: ProductFormData = {
     shape: 'rectangle',
     cut_line_color: '#ef4444',
     customer_note: '',
+    customer_size: { enabled: false, min_width_mm: 50, max_width_mm: 1000, min_height_mm: 50, max_height_mm: 1000 },
     auto_resize: {
       enabled: false,
       allow_custom_size: false,
@@ -195,6 +197,13 @@ const normalizeProduct = (p: any): ProductFormData => ({
     shape: p.artwork_module?.shape || 'rectangle',
     cut_line_color: p.artwork_module?.cut_line_color || '#ef4444',
     customer_note: p.artwork_module?.customer_note || '',
+    customer_size: {
+      enabled: Boolean(p.artwork_module?.customer_size?.enabled),
+      min_width_mm: Number(p.artwork_module?.customer_size?.min_width_mm) || 50,
+      max_width_mm: Number(p.artwork_module?.customer_size?.max_width_mm) || 1000,
+      min_height_mm: Number(p.artwork_module?.customer_size?.min_height_mm) || 50,
+      max_height_mm: Number(p.artwork_module?.customer_size?.max_height_mm) || 1000,
+    },
     auto_resize: {
       enabled: Boolean(p.artwork_module?.auto_resize?.enabled),
       allow_custom_size: Boolean(p.artwork_module?.auto_resize?.allow_custom_size),
@@ -213,6 +222,7 @@ const normalizeProduct = (p: any): ProductFormData => ({
   },
   print_layout: p.print_layout ?? null,
   folding_pricing: p.folding_pricing ?? null,
+  lamination_pricing: p.lamination_pricing ?? { enabled: false, price_per_unit: 0 },
   printing_pricing: p.printing_pricing ?? null,
   sqm_pricing: p.sqm_pricing ?? p.printing_pricing?.sqm_pricing ?? null,
   weight_pricing: p.weight_pricing ?? p.printing_pricing?.weight_pricing ?? {
@@ -424,6 +434,11 @@ export const ProductForm: React.FC<ProductFormProps> = ({
     if (formData.sqm_pricing?.sizes?.some((size) => !size.name.trim() || !(Number(size.width_mm) > 0 && Number(size.height_mm) > 0))) {
       errs.base_price = 'Enter a name, width and height for each Square Metre size, or remove the incomplete row.';
     }
+    const customerSize = formData.artwork_module.customer_size;
+    if (customerSize?.enabled && (!(customerSize.min_width_mm > 0) || customerSize.max_width_mm < customerSize.min_width_mm
+      || !(customerSize.min_height_mm > 0) || customerSize.max_height_mm < customerSize.min_height_mm)) {
+      errs.base_price = 'Customer size limits must be positive, and each maximum must be at least its minimum.';
+    }
     const printing = formData.printing_pricing;
     const paperTiers = [
       ...Object.values(printing?.options ?? {}).flatMap((option) => option.tiers ?? []),
@@ -631,6 +646,7 @@ export const ProductForm: React.FC<ProductFormProps> = ({
       artwork_module: formData.artwork_module,
       print_layout: formData.print_layout ?? null,
       folding_pricing: formData.folding_pricing ?? null,
+      lamination_pricing: formData.lamination_pricing ?? { enabled: false, price_per_unit: 0 },
       weight_pricing: formData.weight_pricing ?? null,
       weight_kg: formData.weight_pricing?.unit_weight_kg || formData.weight_kg || 0.5,
       packaging: formData.packaging ? {

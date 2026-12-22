@@ -4,7 +4,7 @@ namespace App\Services\Pricing;
 
 use App\Models\Product;
 use App\Services\Cache\AppCacheService;
-use InvalidArgumentException;
+use Illuminate\Validation\ValidationException;
 
 class PricingCalculatorService
 {
@@ -35,6 +35,21 @@ class PricingCalculatorService
                     300,
                     fn () => Product::with(['attributes.values', 'pricingMatrices'])->find($productId)
                 ) : null);
+        }
+
+        $hasCustomWidth = array_key_exists('width_mm', $selectedOptions) || array_key_exists('width', $selectedOptions);
+        $hasCustomHeight = array_key_exists('height_mm', $selectedOptions) || array_key_exists('height', $selectedOptions);
+        $sizeConfig = $product?->artwork_module['customer_size'] ?? null;
+        if (!empty($sizeConfig['enabled']) && ($hasCustomWidth || $hasCustomHeight)) {
+            if (!$hasCustomWidth || !$hasCustomHeight) {
+                throw ValidationException::withMessages(['selected_options' => 'Enter both width and height for this product.']);
+            }
+            $width = (float) ($selectedOptions['width_mm'] ?? $selectedOptions['width'] ?? 0);
+            $height = (float) ($selectedOptions['height_mm'] ?? $selectedOptions['height'] ?? 0);
+            if ($width < (float) $sizeConfig['min_width_mm'] || $width > (float) $sizeConfig['max_width_mm']
+                || $height < (float) $sizeConfig['min_height_mm'] || $height > (float) $sizeConfig['max_height_mm']) {
+                throw ValidationException::withMessages(['selected_options' => 'The selected size is outside the allowed product dimensions.']);
+            }
         }
 
         // 1. Determine baseline unit price or fixed-total printing configuration price
@@ -531,9 +546,37 @@ class PricingCalculatorService
             }
         }
 
-        // 4. Final Subtotal & GST Reconciliation
-        // Folding charge is added exactly once to subtotal ex-GST
-        $subtotalExGst = $basePrintingSubtotalExGst + $foldingCharge;
+        // 4. Optional lamination charge, calculated server-side from product config.
+        $laminationCharge = 0.00;
+        $laminationDetails = null;
+        $selectedLamination = filter_var($selectedOptions['lamination'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $laminationConfig = $product?->lamination_pricing ?? [];
+        $laminationEnabled = is_array($laminationConfig) && !empty($laminationConfig['enabled']);
+
+        if ($selectedLamination && !$laminationEnabled) {
+            throw new InvalidArgumentException('Lamination is not available for this product.');
+        }
+        if ($selectedLamination && $laminationEnabled) {
+            $pricePerUnit = max(0, (float) ($laminationConfig['price_per_unit'] ?? 0));
+            $laminationCharge = round($pricePerUnit * $quantity, 2);
+            $laminationDetails = [
+                'enabled' => true,
+                'selected' => true,
+                'price_per_unit_ex_gst' => round($pricePerUnit, 4),
+                'charge_ex_gst' => $laminationCharge,
+            ];
+        } elseif ($laminationEnabled) {
+            $laminationDetails = [
+                'enabled' => true,
+                'selected' => false,
+                'price_per_unit_ex_gst' => round(max(0, (float) ($laminationConfig['price_per_unit'] ?? 0)), 4),
+                'charge_ex_gst' => 0,
+            ];
+        }
+
+        // 5. Final Subtotal & GST Reconciliation
+        // Add-on charges are applied exactly once to subtotal ex-GST.
+        $subtotalExGst = $basePrintingSubtotalExGst + $foldingCharge + $laminationCharge;
         $gstAmount = round($subtotalExGst * self::GST_RATE, 2);
         $totalIncGst = round($subtotalExGst + $gstAmount, 2);
         $unitPriceIncGst = $quantity > 0 ? round($totalIncGst / $quantity, 4) : 0;
@@ -547,6 +590,8 @@ class PricingCalculatorService
             'printing_config_details' => $printingConfigDetails,
             'folding_charge_ex_gst' => round($foldingCharge, 2),
             'folding_details' => $foldingDetails,
+            'lamination_charge_ex_gst' => round($laminationCharge, 2),
+            'lamination_details' => $laminationDetails,
             'unit_price_ex_gst' => round($subtotalExGst / $quantity, 4),
             'unit_price_inc_gst' => $unitPriceIncGst,
             'subtotal_ex_gst' => round($subtotalExGst, 2),

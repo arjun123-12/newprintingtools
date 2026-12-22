@@ -103,6 +103,18 @@ export const ProductConfiguration: React.FC<ProductConfigurationProps> = ({
           </div>}
         </section>
 
+        <section className="rounded-2xl border border-cyan-200 bg-cyan-50/40 p-4 sm:p-5">
+          <h3 className="text-sm font-bold text-slate-900">Customer-selected print size</h3>
+          <p className="mt-1 text-xs text-slate-600">Customers can enter a width and height before opening the editor. Pricing uses the product’s square metre rate.</p>
+          <label className="mt-3 flex items-start gap-3 rounded-xl border border-cyan-100 bg-white p-3 cursor-pointer">
+            <input type="checkbox" checked={Boolean(formData.artwork_module.customer_size?.enabled)} onChange={(e) => setFormData(prev => ({ ...prev, artwork_module: { ...prev.artwork_module, customer_size: { ...(prev.artwork_module.customer_size ?? { min_width_mm: 50, max_width_mm: 1000, min_height_mm: 50, max_height_mm: 1000 }), enabled: e.target.checked } } }))} className="mt-0.5 h-4 w-4 accent-cyan-600" />
+            <span><span className="block text-sm font-semibold text-slate-800">Let customers choose width and height</span><span className="mt-0.5 block text-xs text-slate-500">Only shown for this product. Set limits below; the server checks them again.</span></span>
+          </label>
+          {formData.artwork_module.customer_size?.enabled && <div className="mt-3 grid grid-cols-2 gap-3 rounded-xl border border-cyan-100 bg-white p-3 sm:grid-cols-4">
+            {([['min_width_mm', 'Min width'], ['max_width_mm', 'Max width'], ['min_height_mm', 'Min height'], ['max_height_mm', 'Max height']] as const).map(([field, label]) => <label key={field} className="text-xs font-semibold text-slate-700">{label} (mm)<input type="number" min={1} max={20000} step="any" value={formData.artwork_module.customer_size?.[field] ?? ''} onChange={e => setFormData(prev => ({ ...prev, artwork_module: { ...prev.artwork_module, customer_size: { ...(prev.artwork_module.customer_size ?? { enabled: true, min_width_mm: 50, max_width_mm: 1000, min_height_mm: 50, max_height_mm: 1000 }), [field]: Number(e.target.value) } } }))} className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" /></label>)}
+          </div>}
+        </section>
+
         {/* Product-Specific Canva-Style Auto Resize Settings */}
         <section className="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-4 sm:p-5">
           <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
