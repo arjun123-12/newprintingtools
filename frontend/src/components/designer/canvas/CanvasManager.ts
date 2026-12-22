@@ -2583,7 +2583,10 @@ export class CanvasManager {
       // Preview thumbnails are screen assets, not print exports. Bound their
       // raster size so large-format documents cannot produce a data:, URL or
       // exhaust the browser canvas/texture limits.
-      const maxPreviewSide = 4096;
+      // Template thumbnails are shown at card size and must stay below the
+      // backend's 5 MB upload limit even for photo-heavy artwork. Print
+      // exports do not use this preview path.
+      const maxPreviewSide = 1200;
       const effectiveMultiplier = Math.min(multiplier, maxPreviewSide / Math.max(previewWidth, previewHeight));
       const previousViewportTransform = this.canvas.viewportTransform
         ? ([...this.canvas.viewportTransform] as [number, number, number, number, number, number])
