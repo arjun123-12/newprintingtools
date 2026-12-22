@@ -351,6 +351,19 @@ class CartService
                 'selected_options' => 'Choose a width and height before adding this product to the cart.',
             ]);
         }
+
+        foreach ($product->attributes ?? [] as $attribute) {
+            if (!$attribute->is_required) continue;
+            $selected = $options[$attribute->code] ?? $options[$attribute->name] ?? null;
+            $matched = $selected !== null && $attribute->values->contains(
+                fn ($value) => (string) $value->value === (string) $selected || (string) $value->label === (string) $selected
+            );
+            if (!$matched) {
+                throw ValidationException::withMessages([
+                    'selected_options.' . $attribute->code => "Choose a valid {$attribute->name} option before adding this product to the cart.",
+                ]);
+            }
+        }
     }
 
     /**

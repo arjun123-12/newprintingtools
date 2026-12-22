@@ -105,6 +105,8 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
   const [laminationEnabled, setLaminationEnabled] = useState(false);
   const [laminationPricePerUnit, setLaminationPricePerUnit] = useState(0);
   const [selectedLamination, setSelectedLamination] = useState(false);
+  const [productAttributes, setProductAttributes] = useState<any[]>([]);
+  const [selectedAttributeValues, setSelectedAttributeValues] = useState<Record<string, string>>({});
   const [pricing, setPricing] = useState<{
     subtotalExGst: number;
     gstAmount: number;
@@ -142,6 +144,8 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
       setSelectedFolding(standalone.defaultFolding);
       setLaminationEnabled(false);
       setSelectedLamination(false);
+      setProductAttributes([]);
+      setSelectedAttributeValues({});
       return;
     }
 
@@ -153,6 +157,20 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
         const p = res.data?.data;
         if (!p) throw new Error('Product configuration is unavailable.');
         if (!isMounted) return;
+
+        const configuredAttributes = Array.isArray(p.attributes) ? p.attributes
+          .map((attribute: any) => ({
+            ...attribute,
+            values: (Array.isArray(attribute.values) ? attribute.values : [])
+              .filter((value: any) => value.is_active !== false),
+          }))
+          .filter((attribute: any) => attribute.name && attribute.code && attribute.values.length > 0) : [];
+        setProductAttributes(configuredAttributes);
+        setSelectedAttributeValues(Object.fromEntries(configuredAttributes.flatMap((attribute: any) => {
+          const chosen = attribute.values.find((value: any) => value.is_default)
+            || (attribute.is_required ? attribute.values[0] : null);
+          return chosen ? [[attribute.code, String(chosen.value)]] : [];
+        })));
 
         const lamination = p.lamination_pricing;
         setLaminationEnabled(Boolean(lamination?.enabled));
@@ -307,19 +325,21 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
   }, [availableQuantities, quantity, usesCustomQuantity]);
 
   const selectedOptions = React.useMemo(() => ({
+    ...selectedAttributeValues,
     ...(selectedGsmId ? { gsm_id: selectedGsmId } : {}),
     ...(!usesCustomQuantity ? { paper_stock: activeGsmObj?.name || activeGsmObj?.stock_name || 'Standard' } : {}),
     ...(pricingMode === 'square_metre' || customerSizeEnabled ? { width_mm: Number(areaWidth), height_mm: Number(areaHeight) } : {}),
     ...(effectivePrintingSide ? { printing_side_id: effectivePrintingSide } : {}),
     ...(selectedFolding && selectedFolding !== 'no_fold' ? { folding_style: selectedFolding } : {}),
     ...(laminationEnabled ? { lamination: selectedLamination } : {}),
-  }), [activeGsmObj, selectedGsmId, effectivePrintingSide, selectedFolding, usesCustomQuantity, pricingMode, areaWidth, areaHeight, customerSizeEnabled, laminationEnabled, selectedLamination]);
+  }), [selectedAttributeValues, activeGsmObj, selectedGsmId, effectivePrintingSide, selectedFolding, usesCustomQuantity, pricingMode, areaWidth, areaHeight, customerSizeEnabled, laminationEnabled, selectedLamination]);
 
   const quoteKey = JSON.stringify([productId, quantity, selectedOptions]);
   const validQuantity = usesCustomQuantity
     ? Number.isInteger(quantity) && quantity >= minQuantity && quantity <= 100000
     : availableQuantities.includes(quantity);
   const validDimensions = pricingMode !== 'square_metre' || (Number(areaWidth) > 0 && Number(areaHeight) > 0);
+  const requiredAttributesValid = productAttributes.every((attribute) => !attribute.is_required || Boolean(selectedAttributeValues[attribute.code]));
   const [quotedOptions, setQuotedOptions] = useState<string | null>(null);
   const currentPrice = quotedOptions === quoteKey ? pricing : null;
   const selectedSideCount = currentPrice?.sideCount ?? (requiresDouble || isDoubleSidedPrintingOption(currentPrintingConfig) ? 2 : 1);
@@ -596,6 +616,35 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
                 </div>
               )}
 
+              {productAttributes.map((attribute) => (
+                <div key={attribute.id || attribute.code} className="space-y-2">
+                  <label htmlFor={`product-option-${attribute.code}`} className="block text-xs font-bold uppercase tracking-wider text-slate-700">
+                    {attribute.name}{attribute.is_required ? ' *' : ' (optional)'}
+                  </label>
+                  {attribute.values.length <= 4 && attribute.type !== 'select' ? (
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {attribute.values.map((value: any) => {
+                        const selected = selectedAttributeValues[attribute.code] === String(value.value);
+                        return <button key={value.id || value.value} type="button" aria-pressed={selected}
+                          onClick={() => setSelectedAttributeValues(current => ({ ...current, [attribute.code]: String(value.value) }))}
+                          className={`rounded-xl border p-2.5 text-left text-xs ${selected ? 'border-sky-500 bg-sky-50 text-sky-900 ring-1 ring-sky-500' : 'border-slate-200 bg-white text-slate-700 hover:border-sky-300'}`}>
+                          <span className="block font-semibold">{value.label || value.value}</span>
+                          {value.description && <span className="mt-1 block font-normal text-slate-500">{value.description}</span>}
+                          {Number(value.price_modifier_amount) > 0 && <span className="mt-1 block font-semibold text-slate-600">+${Number(value.price_modifier_amount).toFixed(2)}</span>}
+                        </button>;
+                      })}
+                    </div>
+                  ) : (
+                    <select id={`product-option-${attribute.code}`} value={selectedAttributeValues[attribute.code] ?? ''}
+                      onChange={event => setSelectedAttributeValues(current => ({ ...current, [attribute.code]: event.target.value }))}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
+                      {!attribute.is_required && <option value="">Choose an option</option>}
+                      {attribute.values.map((value: any) => <option key={value.id || value.value} value={String(value.value)}>{value.label || value.value}{Number(value.price_modifier_amount) > 0 ? ` (+$${Number(value.price_modifier_amount).toFixed(2)})` : ''}</option>)}
+                    </select>
+                  )}
+                </div>
+              ))}
+
               {/* Quantity Breaks */}
               <div className="space-y-2">
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
@@ -842,7 +891,7 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
               <button
                 type="button"
                 onClick={handleAddToCart}
-                disabled={submitting || loadingPrice || missingDoubleRate || (usesCustomQuantity && (!validQuantity || !validDimensions)) || Boolean((isAdmin || prepareArtwork) && quotedOptions !== quoteKey && shouldFetchProductConfiguration(productId))}
+                disabled={submitting || loadingPrice || missingDoubleRate || !requiredAttributesValid || (usesCustomQuantity && (!validQuantity || !validDimensions)) || Boolean((isAdmin || prepareArtwork) && quotedOptions !== quoteKey && shouldFetchProductConfiguration(productId))}
                 className="w-full py-3.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm rounded-xl shadow-lg shadow-emerald-600/20 hover:shadow-xl transition flex items-center justify-center gap-2 disabled:opacity-50"
               >
                 {submitting ? (
