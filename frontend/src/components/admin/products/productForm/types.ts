@@ -124,12 +124,19 @@ export interface AreaSizeConfiguration {
   height_mm: number | '';
 }
 
+export interface SqmMaterialRate {
+  id: string;
+  name: string;
+  price_per_sqm: number | '';
+}
+
 export interface SqmPricingConfig {
   enabled: boolean;
   price_per_sqm: number | '';
   min_area_sqm: number | '';
   setup_fee?: number | '';
   sizes?: AreaSizeConfiguration[];
+  material_rates?: SqmMaterialRate[];
 }
 
 export type ProductPricingMode = 'paper' | 'quantity' | 'square_metre';

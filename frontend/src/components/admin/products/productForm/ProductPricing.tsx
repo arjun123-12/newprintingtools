@@ -18,6 +18,7 @@ import {
   GsmPricingTier,
   SqmPricingConfig,
   AreaSizeConfiguration,
+  SqmMaterialRate,
   WeightPricingConfig,
   WeightPricingTier,
 } from './types';
@@ -2024,6 +2025,7 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
       min_area_sqm: rawSqmPricing?.min_area_sqm ?? '',
       setup_fee: rawSqmPricing?.setup_fee ?? '',
       sizes: rawSqmPricing?.sizes ?? [],
+      material_rates: rawSqmPricing?.material_rates ?? [],
     };
   }, [rawSqmPricing, sqmPricingEnabled]);
 
@@ -2064,6 +2066,21 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
       return { ...config, sizes: [...sizes, configuration] };
     });
   };
+
+  const addSqmMaterialRate = () => editSqmPricing((config) => ({
+    ...config,
+    material_rates: [...(config.material_rates ?? []), { id: crypto.randomUUID(), name: '', price_per_sqm: '' }],
+  }));
+
+  const updateSqmMaterialRate = (id: string, patch: Partial<SqmMaterialRate>) => editSqmPricing((config) => ({
+    ...config,
+    material_rates: (config.material_rates ?? []).map((rate) => rate.id === id ? { ...rate, ...patch } : rate),
+  }));
+
+  const removeSqmMaterialRate = (id: string) => editSqmPricing((config) => ({
+    ...config,
+    material_rates: (config.material_rates ?? []).filter((rate) => rate.id !== id),
+  }));
 
   const updateAreaSize = (id: string, values: Partial<AreaSizeConfiguration>) =>
     editSqmPricing((config) => ({
@@ -2435,6 +2452,19 @@ export const ProductPricing: React.FC<ProductPricingProps> = ({
                   helperText="One-time setup charge per order."
                 />
               </FormGrid>
+
+              <div className="rounded-xl border border-sky-200 bg-sky-50/50 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div><h4 className="text-sm font-bold text-slate-900">Material rates per m²</h4><p className="text-xs text-slate-600">Optional material choices with their own authoritative rate. The customer selects a material when ordering.</p></div>
+                  <button type="button" onClick={addSqmMaterialRate} className="rounded-lg border border-sky-300 bg-white px-3 py-1.5 text-xs font-semibold text-sky-700">+ Add material rate</button>
+                </div>
+                {(sqmConfig.material_rates ?? []).map((rate, index) => <div key={rate.id || index} className="grid grid-cols-1 items-end gap-3 rounded-lg border border-slate-200 bg-white p-3 sm:grid-cols-[1fr_1fr_auto]">
+                  <label className="text-xs font-semibold text-slate-700">Material name<input value={rate.name} onChange={event => updateSqmMaterialRate(rate.id, { name: event.target.value })} placeholder="e.g. 3 Year Vinyl" className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label>
+                  <AdminNumberInput label="Rate per m²" prefix="$" min={0} step={0.01} value={rate.price_per_sqm} onChange={value => updateSqmMaterialRate(rate.id, { price_per_sqm: value })} />
+                  <button type="button" onClick={() => removeSqmMaterialRate(rate.id)} aria-label={`Remove material rate ${rate.name || index + 1}`} className="h-9 rounded-lg border border-rose-200 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-50">Remove</button>
+                </div>)}
+                {(sqmConfig.material_rates?.length ?? 0) === 0 && <p className="text-xs text-slate-500">No material rates added. The base Rate per m² above will be used.</p>}
+              </div>
 
               {/* Dynamic Live Area Estimation Bar */}
               {pricingMode === 'square_metre' ? (

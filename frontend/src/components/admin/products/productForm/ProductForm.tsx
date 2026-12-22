@@ -428,11 +428,16 @@ export const ProductForm: React.FC<ProductFormProps> = ({
     if (formData.base_price !== '' && (formData.base_price < 0 || !Number.isFinite(formData.base_price))) {
       errs.base_price = 'Base price must be zero or greater.';
     }
-    if (formData.printing_pricing?.mode === 'square_metre' && !(Number(formData.sqm_pricing?.price_per_sqm) > 0)) {
+    if (formData.printing_pricing?.mode === 'square_metre'
+      && !(Number(formData.sqm_pricing?.price_per_sqm) > 0)
+      && !(formData.sqm_pricing?.material_rates?.some((rate) => rate.name.trim() && Number(rate.price_per_sqm) > 0))) {
       errs.base_price = 'Enter a rate greater than zero per square metre.';
     }
     if (formData.sqm_pricing?.sizes?.some((size) => !size.name.trim() || !(Number(size.width_mm) > 0 && Number(size.height_mm) > 0))) {
       errs.base_price = 'Enter a name, width and height for each Square Metre size, or remove the incomplete row.';
+    }
+    if (formData.sqm_pricing?.material_rates?.some((rate) => !rate.name.trim() || !(Number(rate.price_per_sqm) > 0))) {
+      errs.base_price = 'Enter a material name and a positive per-square-metre rate for each material, or remove the incomplete row.';
     }
     const customerSize = formData.artwork_module.customer_size;
     if (customerSize?.enabled && (!(customerSize.min_width_mm > 0) || customerSize.max_width_mm < customerSize.min_width_mm

@@ -95,6 +95,8 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
   const [areaHeight, setAreaHeight] = useState('');
   const [customerSizeEnabled, setCustomerSizeEnabled] = useState(false);
   const [areaSizes, setAreaSizes] = useState<AreaSizeConfiguration[]>([]);
+  const [sqmMaterialRates, setSqmMaterialRates] = useState<{ id: string; name: string; price_per_sqm: number }[]>([]);
+  const [selectedSqmMaterialId, setSelectedSqmMaterialId] = useState('');
   const [selectedGsmId, setSelectedGsmId] = useState<string>('');
   const [gsmOptions, setGsmOptions] = useState<any[]>([]);
   const [printingSide, setPrintingSide] = useState<string>('');
@@ -146,6 +148,8 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
       setSelectedLamination(false);
       setProductAttributes([]);
       setSelectedAttributeValues({});
+      setSqmMaterialRates([]);
+      setSelectedSqmMaterialId('');
       return;
     }
 
@@ -178,6 +182,7 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
         setSelectedLamination(false);
 
         const printing = p.printing_pricing;
+        const sqmPricing = printing?.sqm_pricing ?? p.sqm_pricing ?? {};
         const mode: ProductPricingMode | undefined = printing?.mode;
         const usesPaper = !mode || mode === 'paper';
         setPaperPricingEnabled(Boolean(usesPaper && printing?.enabled));
@@ -198,9 +203,15 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
           && requestedHeight >= Number(sizeConfig.min_height_mm) && requestedHeight <= Number(sizeConfig.max_height_mm));
         setAreaWidth(customSizeAllowed ? String(requestedWidth) : (p.width_mm ? String(p.width_mm) : ''));
         setAreaHeight(customSizeAllowed ? String(requestedHeight) : (p.height_mm ? String(p.height_mm) : ''));
-        const configuredSizes: AreaSizeConfiguration[] = Array.isArray(printing?.sqm_pricing?.sizes) ? printing.sqm_pricing.sizes : [];
+        const configuredSizes: AreaSizeConfiguration[] = Array.isArray(sqmPricing.sizes) ? sqmPricing.sizes : [];
         setAreaSizes(mode === 'square_metre' ? configuredSizes.filter((size) =>
           size.name && Number(size.width_mm) > 0 && Number(size.height_mm) > 0) : []);
+        const configuredMaterialRates = Array.isArray(sqmPricing.material_rates)
+          ? sqmPricing.material_rates.filter((rate: any) => rate?.id && rate?.name && Number(rate.price_per_sqm) > 0)
+            .map((rate: any) => ({ id: String(rate.id), name: String(rate.name), price_per_sqm: Number(rate.price_per_sqm) }))
+          : [];
+        setSqmMaterialRates(configuredMaterialRates);
+        setSelectedSqmMaterialId(configuredMaterialRates[0]?.id ?? '');
         if (mode === 'quantity' || mode === 'square_metre') setQuantity(minimum);
 
         // 1. GSM Options
@@ -329,16 +340,21 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
     ...(selectedGsmId ? { gsm_id: selectedGsmId } : {}),
     ...(!usesCustomQuantity ? { paper_stock: activeGsmObj?.name || activeGsmObj?.stock_name || 'Standard' } : {}),
     ...(pricingMode === 'square_metre' || customerSizeEnabled ? { width_mm: Number(areaWidth), height_mm: Number(areaHeight) } : {}),
+    ...(selectedSqmMaterialId ? {
+      sqm_material_id: selectedSqmMaterialId,
+      sqm_material_name: sqmMaterialRates.find((rate) => rate.id === selectedSqmMaterialId)?.name,
+    } : {}),
     ...(effectivePrintingSide ? { printing_side_id: effectivePrintingSide } : {}),
     ...(selectedFolding && selectedFolding !== 'no_fold' ? { folding_style: selectedFolding } : {}),
     ...(laminationEnabled ? { lamination: selectedLamination } : {}),
-  }), [selectedAttributeValues, activeGsmObj, selectedGsmId, effectivePrintingSide, selectedFolding, usesCustomQuantity, pricingMode, areaWidth, areaHeight, customerSizeEnabled, laminationEnabled, selectedLamination]);
+  }), [selectedAttributeValues, activeGsmObj, selectedGsmId, effectivePrintingSide, selectedFolding, usesCustomQuantity, pricingMode, areaWidth, areaHeight, customerSizeEnabled, sqmMaterialRates, selectedSqmMaterialId, laminationEnabled, selectedLamination]);
 
   const quoteKey = JSON.stringify([productId, quantity, selectedOptions]);
   const validQuantity = usesCustomQuantity
     ? Number.isInteger(quantity) && quantity >= minQuantity && quantity <= 100000
     : availableQuantities.includes(quantity);
   const validDimensions = pricingMode !== 'square_metre' || (Number(areaWidth) > 0 && Number(areaHeight) > 0);
+  const validSqmMaterial = sqmMaterialRates.length === 0 || sqmMaterialRates.some((rate) => rate.id === selectedSqmMaterialId);
   const requiredAttributesValid = productAttributes.every((attribute) => !attribute.is_required || Boolean(selectedAttributeValues[attribute.code]));
   const [quotedOptions, setQuotedOptions] = useState<string | null>(null);
   const currentPrice = quotedOptions === quoteKey ? pricing : null;
@@ -348,7 +364,7 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
 
   // Fetch dynamic authoritative price whenever quantity, GSM, printingSide, or folding changes
   useEffect(() => {
-    if (!isOpen || !productId || !productReady || !validQuantity || !validDimensions || missingDoubleRate) {
+    if (!isOpen || !productId || !productReady || !validQuantity || !validDimensions || !validSqmMaterial || missingDoubleRate) {
       setLoadingPrice(false);
       setPricing(null);
       setQuotedOptions(null);
@@ -410,7 +426,7 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [isOpen, productId, quantity, selectedOptions, validQuantity, validDimensions, activeGsmObj, activeFoldingObj, currentPrintingConfig, productReady, quoteKey, missingDoubleRate]);
+  }, [isOpen, productId, quantity, selectedOptions, validQuantity, validDimensions, validSqmMaterial, activeGsmObj, activeFoldingObj, currentPrintingConfig, productReady, quoteKey, missingDoubleRate]);
 
   const { openEnquiryModal, isAdmin } = useEnquiry();
 
@@ -675,6 +691,10 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
 
               {pricingMode === 'square_metre' && (
                 <div className="grid grid-cols-2 gap-3">
+                  {sqmMaterialRates.length > 0 && <div className="col-span-2 space-y-2">
+                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">Choose material</label>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">{sqmMaterialRates.map((rate) => <button key={rate.id} type="button" aria-pressed={selectedSqmMaterialId === rate.id} onClick={() => setSelectedSqmMaterialId(rate.id)} className={`rounded-xl border p-3 text-left ${selectedSqmMaterialId === rate.id ? 'border-sky-500 bg-sky-50 ring-1 ring-sky-500' : 'border-slate-200 bg-white hover:border-sky-300'}`}><span className="block text-sm font-semibold text-slate-900">{rate.name}</span><span className="mt-1 block text-xs text-slate-600">${rate.price_per_sqm.toFixed(2)} / m²</span></button>)}</div>
+                  </div>}
                   {areaSizes.length > 0 && (
                     <div className="col-span-2 flex flex-wrap gap-2" aria-label="Choose a standard print size">
                       {areaSizes.map((size) => (
@@ -891,7 +911,7 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
               <button
                 type="button"
                 onClick={handleAddToCart}
-                disabled={submitting || loadingPrice || missingDoubleRate || !requiredAttributesValid || (usesCustomQuantity && (!validQuantity || !validDimensions)) || Boolean((isAdmin || prepareArtwork) && quotedOptions !== quoteKey && shouldFetchProductConfiguration(productId))}
+                disabled={submitting || loadingPrice || missingDoubleRate || !validSqmMaterial || !requiredAttributesValid || (usesCustomQuantity && (!validQuantity || !validDimensions)) || Boolean((isAdmin || prepareArtwork) && quotedOptions !== quoteKey && shouldFetchProductConfiguration(productId))}
                 className="w-full py-3.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm rounded-xl shadow-lg shadow-emerald-600/20 hover:shadow-xl transition flex items-center justify-center gap-2 disabled:opacity-50"
               >
                 {submitting ? (

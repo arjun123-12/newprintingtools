@@ -337,7 +337,7 @@ class PricingCalculatorService
                     }
                 } else {
                     $sqmPricing = $product->sqm_pricing ?? ($product->printing_pricing['sqm_pricing'] ?? null);
-                    if ($pricingMode === 'square_metre' && (float) ($sqmPricing['price_per_sqm'] ?? 0) <= 0) {
+                    if ($pricingMode === 'square_metre' && (float) ($sqmPricing['price_per_sqm'] ?? 0) <= 0 && empty($sqmPricing['material_rates'])) {
                         throw new InvalidArgumentException('A positive square metre rate is required for this product.');
                     }
                     if ($pricingMode === 'square_metre' || ($pricingMode === null && !empty($sqmPricing['enabled']) && !empty($sqmPricing['price_per_sqm']))) {
@@ -348,6 +348,15 @@ class PricingCalculatorService
                             $minArea = (float) ($sqmPricing['min_area_sqm'] ?? 0);
                             $billableArea = max($actualArea, $minArea);
                             $rate = (float) $sqmPricing['price_per_sqm'];
+                            $materialRates = $sqmPricing['material_rates'] ?? [];
+                            $selectedMaterialId = $selectedOptions['sqm_material_id'] ?? null;
+                            if (!empty($materialRates) && $selectedMaterialId !== null) {
+                                $selectedMaterial = collect($materialRates)->firstWhere('id', (string) $selectedMaterialId);
+                                if (!$selectedMaterial) {
+                                    throw ValidationException::withMessages(['selected_options.sqm_material_id' => 'Choose a valid material rate for this product.']);
+                                }
+                                $rate = (float) ($selectedMaterial['price_per_sqm'] ?? $rate);
+                            }
                             $sqmSetup = (float) ($sqmPricing['setup_fee'] ?? 0);
                             $baseUnitPriceExGst = ($billableArea * $rate);
                             $setupFee += $sqmSetup;

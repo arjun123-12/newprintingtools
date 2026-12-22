@@ -863,7 +863,10 @@ class ProductController extends Controller
 
         $mode = $printingPricing['mode'] ?? null;
         if ($mode === 'square_metre') {
-            return round((float) ($printingPricing['sqm_pricing']['price_per_sqm'] ?? 0), 2);
+            $sqm = $printingPricing['sqm_pricing'] ?? [];
+            $baseRate = (float) ($sqm['price_per_sqm'] ?? 0);
+            $rates = collect($sqm['material_rates'] ?? [])->pluck('price_per_sqm')->map(fn ($rate) => (float) $rate)->filter(fn ($rate) => $rate > 0);
+            return round($baseRate > 0 ? $baseRate : (float) ($rates->min() ?? 0), 2);
         }
 
         if (($mode === null || $mode === 'paper') && !empty($printingPricing) && is_array($printingPricing)) {

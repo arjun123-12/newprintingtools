@@ -167,7 +167,10 @@ class ProductResource extends JsonResource
 
         $mode = $this->printing_pricing['mode'] ?? null;
         if ($mode === 'square_metre') {
-            return round((float) ($this->printing_pricing['sqm_pricing']['price_per_sqm'] ?? 0), 2);
+            $sqm = $this->printing_pricing['sqm_pricing'] ?? [];
+            $baseRate = (float) ($sqm['price_per_sqm'] ?? 0);
+            $materialRates = collect($sqm['material_rates'] ?? [])->pluck('price_per_sqm')->map(fn ($rate) => (float) $rate)->filter(fn ($rate) => $rate > 0);
+            return round($baseRate > 0 ? $baseRate : (float) ($materialRates->min() ?? 0), 2);
         }
 
         // 3. Inspect printing_pricing options / GSM tiers

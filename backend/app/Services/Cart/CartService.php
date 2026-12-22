@@ -364,6 +364,20 @@ class CartService
                 ]);
             }
         }
+
+        $sqm = $product->sqm_pricing ?? ($product->printing_pricing['sqm_pricing'] ?? []);
+        $materialRates = $sqm['material_rates'] ?? [];
+        if (!empty($materialRates)) {
+            $materialId = $options['sqm_material_id'] ?? null;
+            $isValid = $materialId !== null && collect($materialRates)->contains(
+                fn ($rate) => (string) ($rate['id'] ?? '') === (string) $materialId
+            );
+            if (!$isValid) {
+                throw ValidationException::withMessages([
+                    'selected_options.sqm_material_id' => 'Choose a material before adding this product to the cart.',
+                ]);
+            }
+        }
     }
 
     /**
