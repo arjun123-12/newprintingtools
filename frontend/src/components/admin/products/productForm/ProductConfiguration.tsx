@@ -113,6 +113,7 @@ export const ProductConfiguration: React.FC<ProductConfigurationProps> = ({
           {formData.artwork_module.customer_size?.enabled && <div className="mt-3 grid grid-cols-2 gap-3 rounded-xl border border-cyan-100 bg-white p-3 sm:grid-cols-4">
             {([['min_width_mm', 'Min width'], ['max_width_mm', 'Max width'], ['min_height_mm', 'Min height'], ['max_height_mm', 'Max height']] as const).map(([field, label]) => <label key={field} className="text-xs font-semibold text-slate-700">{label} (mm)<input type="number" min={1} max={20000} step="any" value={formData.artwork_module.customer_size?.[field] ?? ''} onChange={e => setFormData(prev => ({ ...prev, artwork_module: { ...prev.artwork_module, customer_size: { ...(prev.artwork_module.customer_size ?? { enabled: true, min_width_mm: 50, max_width_mm: 1000, min_height_mm: 50, max_height_mm: 1000 }), [field]: Number(e.target.value) } } }))} className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" /></label>)}
           </div>}
+          {errors.customer_size && <p role="alert" className="mt-2 text-xs font-medium text-rose-700">{errors.customer_size}</p>}
         </section>
 
         {/* Product-Specific Canva-Style Auto Resize Settings */}

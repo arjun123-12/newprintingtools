@@ -440,9 +440,15 @@ export const ProductForm: React.FC<ProductFormProps> = ({
       errs.base_price = 'Enter a material name and a positive per-square-metre rate for each material, or remove the incomplete row.';
     }
     const customerSize = formData.artwork_module.customer_size;
-    if (customerSize?.enabled && (!(customerSize.min_width_mm > 0) || customerSize.max_width_mm < customerSize.min_width_mm
-      || !(customerSize.min_height_mm > 0) || customerSize.max_height_mm < customerSize.min_height_mm)) {
-      errs.base_price = 'Customer size limits must be positive, and each maximum must be at least its minimum.';
+    if (customerSize?.enabled) {
+      const minWidth = Number(customerSize.min_width_mm);
+      const maxWidth = Number(customerSize.max_width_mm);
+      const minHeight = Number(customerSize.min_height_mm);
+      const maxHeight = Number(customerSize.max_height_mm);
+      if (![minWidth, maxWidth, minHeight, maxHeight].every((value) => Number.isFinite(value) && value > 0)
+        || maxWidth < minWidth || maxHeight < minHeight) {
+        errs.customer_size = 'Enter positive minimum and maximum dimensions. Each maximum must be at least its minimum.';
+      }
     }
     const printing = formData.printing_pricing;
     const paperTiers = [
@@ -505,7 +511,7 @@ export const ProductForm: React.FC<ProductFormProps> = ({
         setCurrentTab('pricing');
       } else if (Object.keys(errs).some(k => k.startsWith('packaging'))) {
         setCurrentTab('inventory');
-      } else if (errs.width_mm || errs.height_mm || errs.margin_mm || errs.bleed_mm || errs.safe_area_mm) {
+      } else if (errs.width_mm || errs.height_mm || errs.margin_mm || errs.bleed_mm || errs.safe_area_mm || errs.customer_size) {
         setCurrentTab('general');
       }
     }
