@@ -122,14 +122,14 @@ class ArtworkController extends Controller
                 'nullable',
                 'integer',
                 'min:1',
-                'max:30000',
+                'max:300000',
             ],
 
             'height_px' => [
                 'nullable',
                 'integer',
                 'min:1',
-                'max:30000',
+                'max:300000',
             ],
 
             'dpi' => [
@@ -294,14 +294,14 @@ class ArtworkController extends Controller
                 'nullable',
                 'integer',
                 'min:1',
-                'max:30000',
+                'max:300000',
             ],
 
             'height_px' => [
                 'nullable',
                 'integer',
                 'min:1',
-                'max:30000',
+                'max:300000',
             ],
 
             'dpi' => [
@@ -450,14 +450,14 @@ class ArtworkController extends Controller
                 'sometimes',
                 'integer',
                 'min:1',
-                'max:30000',
+                'max:300000',
             ],
 
             'height_px' => [
                 'sometimes',
                 'integer',
                 'min:1',
-                'max:30000',
+                'max:300000',
             ],
 
             'dpi' => [
