@@ -275,6 +275,9 @@ class UpdateProductRequest extends FormRequest
             'lamination_pricing' => ['sometimes', 'nullable', 'array'],
             'lamination_pricing.enabled' => ['sometimes', 'nullable', 'boolean'],
             'lamination_pricing.price_per_unit' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            'adhesive_pricing' => ['sometimes', 'nullable', 'array'],
+            'adhesive_pricing.enabled' => ['sometimes', 'nullable', 'boolean'],
+            'adhesive_pricing.price_per_unit' => ['sometimes', 'nullable', 'numeric', 'min:0'],
 
             // Printing Configuration Pricing (Fixed-total quantity tiers)
             'printing_pricing' => ['sometimes', 'nullable', 'array'],

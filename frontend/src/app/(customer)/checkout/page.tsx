@@ -1296,7 +1296,7 @@ export default function CheckoutPage() {
                       {item.selected_options && Object.keys(item.selected_options).length > 0 && (
                         <p className="text-[11px] text-slate-500 truncate">
                           {Object.entries(item.selected_options)
-                            .filter(([key]) => key !== 'lamination')
+                            .filter(([key]) => key !== 'lamination' && key !== 'adhesive')
                             .slice(0, 3)
                             .map(([k, v]) => `${k}: ${v}`)
                             .join(' • ')}

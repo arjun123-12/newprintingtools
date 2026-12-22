@@ -83,6 +83,7 @@ const defaultInitialForm: ProductFormData = {
   },
   folding_pricing: null,
   lamination_pricing: { enabled: false, price_per_unit: 0 },
+  adhesive_pricing: { enabled: false, price_per_unit: 0 },
   printing_pricing: { mode: 'quantity', enabled: false, options: [] },
   sides_count: 1,
   sides: [
@@ -223,6 +224,7 @@ const normalizeProduct = (p: any): ProductFormData => ({
   print_layout: p.print_layout ?? null,
   folding_pricing: p.folding_pricing ?? null,
   lamination_pricing: p.lamination_pricing ?? { enabled: false, price_per_unit: 0 },
+  adhesive_pricing: p.adhesive_pricing ?? { enabled: false, price_per_unit: 0 },
   printing_pricing: p.printing_pricing ?? null,
   sqm_pricing: p.sqm_pricing ?? p.printing_pricing?.sqm_pricing ?? null,
   weight_pricing: p.weight_pricing ?? p.printing_pricing?.weight_pricing ?? {
@@ -658,6 +660,10 @@ export const ProductForm: React.FC<ProductFormProps> = ({
       print_layout: formData.print_layout ?? null,
       folding_pricing: formData.folding_pricing ?? null,
       lamination_pricing: formData.lamination_pricing ?? { enabled: false, price_per_unit: 0 },
+      adhesive_pricing: {
+        enabled: Boolean(formData.adhesive_pricing?.enabled),
+        price_per_unit: Number(formData.adhesive_pricing?.price_per_unit) || 0,
+      },
       weight_pricing: formData.weight_pricing ?? null,
       weight_kg: formData.weight_pricing?.unit_weight_kg || formData.weight_kg || 0.5,
       packaging: formData.packaging ? {

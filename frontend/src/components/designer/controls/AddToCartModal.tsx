@@ -107,6 +107,9 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
   const [laminationEnabled, setLaminationEnabled] = useState(false);
   const [laminationPricePerUnit, setLaminationPricePerUnit] = useState(0);
   const [selectedLamination, setSelectedLamination] = useState(false);
+  const [adhesiveEnabled, setAdhesiveEnabled] = useState(false);
+  const [adhesivePricePerUnit, setAdhesivePricePerUnit] = useState(0);
+  const [selectedAdhesive, setSelectedAdhesive] = useState(false);
   const [productAttributes, setProductAttributes] = useState<any[]>([]);
   const [selectedAttributeValues, setSelectedAttributeValues] = useState<Record<string, string>>({});
   const [pricing, setPricing] = useState<{
@@ -118,6 +121,7 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
     foldingCharge?: number;
     foldingName?: string;
     laminationCharge?: number;
+    adhesiveCharge?: number;
     sideCount?: number;
   } | null>(null);
 
@@ -180,6 +184,11 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
         setLaminationEnabled(Boolean(lamination?.enabled));
         setLaminationPricePerUnit(Math.max(0, Number(lamination?.price_per_unit) || 0));
         setSelectedLamination(false);
+
+        const adhesive = p.adhesive_pricing;
+        setAdhesiveEnabled(Boolean(adhesive?.enabled));
+        setAdhesivePricePerUnit(Math.max(0, Number(adhesive?.price_per_unit) || 0));
+        setSelectedAdhesive(false);
 
         const printing = p.printing_pricing;
         const sqmPricing = printing?.sqm_pricing ?? p.sqm_pricing ?? {};
@@ -347,7 +356,8 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
     ...(effectivePrintingSide ? { printing_side_id: effectivePrintingSide } : {}),
     ...(selectedFolding && selectedFolding !== 'no_fold' ? { folding_style: selectedFolding } : {}),
     ...(laminationEnabled ? { lamination: selectedLamination } : {}),
-  }), [selectedAttributeValues, activeGsmObj, selectedGsmId, effectivePrintingSide, selectedFolding, usesCustomQuantity, pricingMode, areaWidth, areaHeight, customerSizeEnabled, sqmMaterialRates, selectedSqmMaterialId, laminationEnabled, selectedLamination]);
+    ...(adhesiveEnabled ? { adhesive: selectedAdhesive } : {}),
+  }), [selectedAttributeValues, activeGsmObj, selectedGsmId, effectivePrintingSide, selectedFolding, usesCustomQuantity, pricingMode, areaWidth, areaHeight, customerSizeEnabled, sqmMaterialRates, selectedSqmMaterialId, laminationEnabled, selectedLamination, adhesiveEnabled, selectedAdhesive]);
 
   const quoteKey = JSON.stringify([productId, quantity, selectedOptions]);
   const validQuantity = usesCustomQuantity
@@ -403,6 +413,7 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
             foldingCharge: Number(foldingDetails.charge_ex_gst ?? foldingDetails.folding_charge ?? 0),
             foldingName: foldingDetails.style_name || activeFoldingObj?.name,
             laminationCharge: Number(d.lamination_details?.charge_ex_gst ?? 0),
+            adhesiveCharge: Number(d.adhesive_details?.charge_ex_gst ?? 0),
             sideCount: isDoubleSidedPrintingOption({
               ...printingDetails,
               name: printingDetails.option_name || currentPrintingConfig?.name,
@@ -477,6 +488,7 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
         ...(currentPrintingConfig?.name ? { printing_side_name: currentPrintingConfig.name } : {}),
         ...(selectedOptions.folding_style && activeFoldingObj?.name ? { folding_name: activeFoldingObj.name } : {}),
         ...(laminationEnabled ? { lamination_name: selectedLamination ? 'With lamination' : 'Without lamination' } : {}),
+        ...(adhesiveEnabled ? { adhesive_name: selectedAdhesive ? 'With adhesive' : 'Without adhesive' } : {}),
       };
 
       await cartService.addItem({
@@ -828,6 +840,35 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
                 </div>
               )}
 
+              {adhesiveEnabled && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">Adhesive</label>
+                    <span className="text-[10px] text-slate-400">Optional finish</span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {[
+                      { selected: false, title: 'Without adhesive', price: 'Included' },
+                      { selected: true, title: 'With adhesive', price: `+$${adhesivePricePerUnit.toFixed(4)} / item ex GST` },
+                    ].map((option) => (
+                      <button
+                        key={option.title}
+                        type="button"
+                        onClick={() => setSelectedAdhesive(option.selected)}
+                        className={`flex items-center justify-between rounded-xl border p-2.5 text-left text-xs transition ${
+                          selectedAdhesive === option.selected
+                            ? 'border-amber-500 bg-amber-50 text-amber-900 ring-1 ring-amber-500'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span className="font-semibold">{option.title}</span>
+                        <span className="ml-2 text-[10px] text-slate-500">{option.price}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Authoritative Live Pricing Breakdown */}
               <div className="p-4 rounded-2xl bg-slate-900 text-white space-y-2.5">
                 <div className="flex items-center justify-between border-b border-slate-800 pb-2">
@@ -867,6 +908,13 @@ export const AddToCartModal: React.FC<AddToCartModalProps> = ({
                   <div className="flex items-center justify-between text-xs text-amber-300">
                     <span>Lamination ({quantity.toLocaleString()} items):</span>
                     <span className="font-semibold">+${(currentPrice.laminationCharge ?? 0).toFixed(2)}</span>
+                  </div>
+                )}
+
+                {adhesiveEnabled && selectedAdhesive && currentPrice && (
+                  <div className="flex items-center justify-between text-xs text-amber-300">
+                    <span>Adhesive ({quantity.toLocaleString()} items):</span>
+                    <span className="font-semibold">+${(currentPrice.adhesiveCharge ?? 0).toFixed(2)}</span>
                   </div>
                 )}
 

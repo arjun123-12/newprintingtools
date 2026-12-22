@@ -164,6 +164,9 @@ class StoreProductRequest extends FormRequest
             'lamination_pricing' => ['nullable', 'array'],
             'lamination_pricing.enabled' => ['nullable', 'boolean'],
             'lamination_pricing.price_per_unit' => ['nullable', 'numeric', 'min:0'],
+            'adhesive_pricing' => ['nullable', 'array'],
+            'adhesive_pricing.enabled' => ['nullable', 'boolean'],
+            'adhesive_pricing.price_per_unit' => ['nullable', 'numeric', 'min:0'],
 
             // Printing Configuration Pricing (Fixed-total quantity tiers)
             'printing_pricing' => ['nullable', 'array'],

@@ -36,6 +36,12 @@ export interface CartItemData {
     price_per_unit_ex_gst: number;
     charge_ex_gst: number;
   };
+  adhesive?: {
+    enabled: boolean;
+    selected: boolean;
+    price_per_unit_ex_gst: number;
+    charge_ex_gst: number;
+  };
   artwork_id?: string | null;
   artwork?: CartItemArtwork | null;
   unit_price_ex_gst: number;

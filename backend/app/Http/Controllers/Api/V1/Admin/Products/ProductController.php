@@ -39,6 +39,9 @@ class ProductController extends Controller
         if ($request->has('lamination_pricing')) {
             $validated['lamination_pricing'] = $request->input('lamination_pricing');
         }
+        if ($request->has('adhesive_pricing')) {
+            $validated['adhesive_pricing'] = $request->input('adhesive_pricing');
+        }
         if ($request->has('printing_pricing')) {
             $validated['printing_pricing'] = $request->input('printing_pricing');
         }
@@ -219,6 +222,9 @@ class ProductController extends Controller
         }
         if ($request->has('lamination_pricing')) {
             $validated['lamination_pricing'] = $request->input('lamination_pricing');
+        }
+        if ($request->has('adhesive_pricing')) {
+            $validated['adhesive_pricing'] = $request->input('adhesive_pricing');
         }
         if ($request->has('printing_pricing')) {
             $validated['printing_pricing'] = $request->input('printing_pricing');

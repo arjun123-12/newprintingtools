@@ -234,6 +234,13 @@ export default function CartPage() {
                             : 'Without lamination'}
                         </span>
                       )}
+                      {item.adhesive?.enabled && (
+                        <span className={`px-2 py-0.5 rounded-md font-medium ${item.adhesive.selected ? 'bg-amber-50 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>
+                          {item.adhesive.selected
+                            ? `With adhesive (+$${item.adhesive.charge_ex_gst.toFixed(2)} ex GST)`
+                            : 'Without adhesive'}
+                        </span>
+                      )}
                       <span className="px-2 py-0.5 rounded-md bg-slate-100 font-medium">
                           ${Number(item.unit_price_ex_gst).toFixed(4)} / item (ex GST)
                       </span>

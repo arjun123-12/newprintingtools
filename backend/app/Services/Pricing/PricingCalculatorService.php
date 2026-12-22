@@ -583,9 +583,28 @@ class PricingCalculatorService
             ];
         }
 
+        $adhesiveCharge = 0.00;
+        $adhesiveDetails = null;
+        $selectedAdhesive = filter_var($selectedOptions['adhesive'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $adhesiveConfig = $product?->adhesive_pricing ?? [];
+        $adhesiveEnabled = is_array($adhesiveConfig) && !empty($adhesiveConfig['enabled']);
+        if ($selectedAdhesive && !$adhesiveEnabled) {
+            throw new InvalidArgumentException('Adhesive is not available for this product.');
+        }
+        $adhesivePerUnit = max(0, (float) ($adhesiveConfig['price_per_unit'] ?? 0));
+        if ($adhesiveEnabled) {
+            $adhesiveCharge = $selectedAdhesive ? round($adhesivePerUnit * $quantity, 2) : 0.00;
+            $adhesiveDetails = [
+                'enabled' => true,
+                'selected' => $selectedAdhesive,
+                'price_per_unit_ex_gst' => round($adhesivePerUnit, 4),
+                'charge_ex_gst' => $adhesiveCharge,
+            ];
+        }
+
         // 5. Final Subtotal & GST Reconciliation
         // Add-on charges are applied exactly once to subtotal ex-GST.
-        $subtotalExGst = $basePrintingSubtotalExGst + $foldingCharge + $laminationCharge;
+        $subtotalExGst = $basePrintingSubtotalExGst + $foldingCharge + $laminationCharge + $adhesiveCharge;
         $gstAmount = round($subtotalExGst * self::GST_RATE, 2);
         $totalIncGst = round($subtotalExGst + $gstAmount, 2);
         $unitPriceIncGst = $quantity > 0 ? round($totalIncGst / $quantity, 4) : 0;
@@ -601,6 +620,8 @@ class PricingCalculatorService
             'folding_details' => $foldingDetails,
             'lamination_charge_ex_gst' => round($laminationCharge, 2),
             'lamination_details' => $laminationDetails,
+            'adhesive_charge_ex_gst' => round($adhesiveCharge, 2),
+            'adhesive_details' => $adhesiveDetails,
             'unit_price_ex_gst' => round($subtotalExGst / $quantity, 4),
             'unit_price_inc_gst' => $unitPriceIncGst,
             'subtotal_ex_gst' => round($subtotalExGst, 2),

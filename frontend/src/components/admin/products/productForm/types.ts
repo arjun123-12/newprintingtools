@@ -70,6 +70,11 @@ export interface LaminationPricingConfig {
   price_per_unit: number | '';
 }
 
+export interface AdhesivePricingConfig {
+  enabled: boolean;
+  price_per_unit: number | '';
+}
+
 export interface PrintingPricingTier {
   id?: string;
   quantity: number | '';
@@ -253,6 +258,7 @@ export interface ProductFormData {
   pricing_tiers: PricingTierItem[];
   folding_pricing?: FoldingPricingConfig | null;
   lamination_pricing?: LaminationPricingConfig | null;
+  adhesive_pricing?: AdhesivePricingConfig | null;
   printing_pricing?: PrintingPricingConfig | null;
 
   // 7. Dynamic Sides & Physical Specifications
