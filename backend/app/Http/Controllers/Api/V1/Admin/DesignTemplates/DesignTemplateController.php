@@ -563,6 +563,14 @@ class DesignTemplateController extends Controller
             return null;
         }
 
+        // Browsers can return the empty-canvas sentinel `data:,` when a
+        // large thumbnail could not be rasterized. Never persist it as a URL.
+        if (str_starts_with($thumbnailUrl, 'data:') && !str_starts_with($thumbnailUrl, 'data:image/')) {
+            throw ValidationException::withMessages([
+                'thumbnail_url' => ['The template preview could not be generated. Please retry saving the template.'],
+            ]);
+        }
+
         // Existing storage URL does not need processing.
         if (
             !str_starts_with(

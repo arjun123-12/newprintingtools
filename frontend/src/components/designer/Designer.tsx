@@ -2754,6 +2754,7 @@ export default function Designer({
       try {
         thumbDataUrl =
           (await manager.getCleanPreviewDataUrl(0.8)) ?? '';
+        if (!thumbDataUrl.startsWith('data:image/')) thumbDataUrl = '';
       } catch (error) {
         // Keep saving the editable template even if an external CORS image
         // prevents thumbnail generation.

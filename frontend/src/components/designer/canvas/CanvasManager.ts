@@ -2578,7 +2578,13 @@ export class CanvasManager {
 
       this.canvas.renderAll();
 
-      const effectiveMultiplier = multiplier;
+      const previewWidth = (this.dimensions.widthPx || 1063) + Math.max(0, Number(this.dimensions.bleedPx) || 0) * 2;
+      const previewHeight = (this.dimensions.heightPx || 591) + Math.max(0, Number(this.dimensions.bleedPx) || 0) * 2;
+      // Preview thumbnails are screen assets, not print exports. Bound their
+      // raster size so large-format documents cannot produce a data:, URL or
+      // exhaust the browser canvas/texture limits.
+      const maxPreviewSide = 4096;
+      const effectiveMultiplier = Math.min(multiplier, maxPreviewSide / Math.max(previewWidth, previewHeight));
       const previousViewportTransform = this.canvas.viewportTransform
         ? ([...this.canvas.viewportTransform] as [number, number, number, number, number, number])
         : null;
@@ -2597,8 +2603,8 @@ export class CanvasManager {
           multiplier: effectiveMultiplier,
           left: 0,
           top: 0,
-          width: (this.dimensions.widthPx || 1063) + Math.max(0, Number(this.dimensions.bleedPx) || 0) * 2,
-          height: (this.dimensions.heightPx || 591) + Math.max(0, Number(this.dimensions.bleedPx) || 0) * 2,
+          width: previewWidth,
+          height: previewHeight,
           quality: 1.0,
           enableRetinaScaling: false,
         });
@@ -2619,7 +2625,7 @@ export class CanvasManager {
         }
       }
 
-      return dataUrl;
+      return dataUrl?.startsWith('data:image/') ? dataUrl : null;
     } catch (err) {
       console.error('Failed to generate clean preview data URL:', err);
       return null;
