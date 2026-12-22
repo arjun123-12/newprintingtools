@@ -1164,6 +1164,8 @@ export default function Designer({
     },
     [activePageIndex, getCurrentPagesState, printSides, sideNames]
   );
+  const handleApplyAutoResizeRef = useRef(handleApplyAutoResize);
+  handleApplyAutoResizeRef.current = handleApplyAutoResize;
 
   const handleApplyDesignToBack = useCallback(async () => {
     if (!canvasManagerRef.current) return;
@@ -2254,7 +2256,7 @@ export default function Designer({
           const measure = (field: string, fallback: number) => {
             const value = isAdminMode
               ? t[field + '_mm'] ?? saved[field] ?? (field === 'safe_area' ? saved.safeArea : undefined) ?? p?.[field + '_mm']
-              : p?.[field + '_mm'] ?? t[field + '_mm'] ?? saved[field];
+              : saved[field] ?? t[field + '_mm'] ?? p?.[field + '_mm'];
             return value == null || value === '' ? fallback : Number(value);
           };
           const resolvedSides = ((isAdminMode && t.print_sides) || p?.print_sides || t.print_sides || 'front') as PrintSides;
@@ -2272,12 +2274,16 @@ export default function Designer({
           }
 
           // 1. Dynamically initialize artwork canvas using resolved settings
+          // A saved template carries its own production layout. Product defaults
+          // are only a fallback; applying them first can change the template's
+          // canvas when it is opened from the customer storefront.
           const resolvedPrintLayout =
-            (isAdminMode && (saved.print_layout || saved.printLayout)) ||
-            p?.print_layout ||
+            saved.print_layout ||
+            saved.printLayout ||
             t.print_layout ||
             t.artwork_config?.print_layout ||
             t.artwork_config?.printLayout ||
+            p?.print_layout ||
             null;
           const artworkModule = p?.artwork_module?.enabled ? p.artwork_module : null;
           setProductArtworkModule(artworkModule);
@@ -2342,6 +2348,7 @@ export default function Designer({
             for (const page of extracted.pages) page.canvasJson = relinkPage(page.canvasJson, repair.current.sources);
           }
           setPages(extracted.pages);
+          pagesRef.current = extracted.pages;
           setSideNames(extracted.sideNames);
           setActivePageIndex(0);
           setActiveSide('front');
@@ -2376,6 +2383,27 @@ export default function Designer({
             loadedTemplateKeyRef.current = { key: loadKey, manager: canvasManager };
             readyTemplateIdRef.current = activeTmplId;
             setOpeningTemplate({ id: activeTmplId, ready: true, missing: canvasManager.missingImages.values().next().value?.image });
+          }
+          if (!isAdminMode && firstPage && p?.artwork_module?.customer_size?.enabled) {
+            const params = new URLSearchParams(window.location.search);
+            const targetWidth = Number(params.get('widthMm'));
+            const targetHeight = Number(params.get('heightMm'));
+            const limits = p.artwork_module.customer_size;
+            const withinLimits = targetWidth >= Number(limits.min_width_mm) && targetWidth <= Number(limits.max_width_mm)
+              && targetHeight >= Number(limits.min_height_mm) && targetHeight <= Number(limits.max_height_mm);
+            if (withinLimits && (Math.abs(targetWidth - resolvedWidth) > 0.01 || Math.abs(targetHeight - resolvedHeight) > 0.01)) {
+              await handleApplyAutoResizeRef.current({
+                targetSpec: {
+                  widthMm: targetWidth,
+                  heightMm: targetHeight,
+                  dpi: Number(newDocSettings.dpi) || 300,
+                  bleedMm: resolvedBleed,
+                  safeAreaMm: resolvedSafeArea,
+                  marginMm: resolvedMargin,
+                },
+                mode: 'normal',
+              });
+            }
           }
           if (isMounted && firstPage && p?.id && !isAdminMode) {
             setPrintTemplate({
