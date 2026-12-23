@@ -5911,6 +5911,15 @@ export class CanvasManager {
     if (!obj) return false;
     if (obj.get('isGuide' as any) || (obj as any).excludeFromExport) return false;
 
+    // Basic/vector shapes also carry `frameShape` as their geometry hint (for
+    // example, a triangle shape). That metadata alone does not make them photo
+    // frames; treating it as one disables normal shape controls such as corner
+    // rounding. Explicit frame flags always take precedence.
+    const isShape =
+      Boolean(obj.get('isShape' as any)) ||
+      Boolean((obj as any).isShape) ||
+      String(obj.get('sourceType' as any) || (obj as any).sourceType || '').toLowerCase() === 'shape';
+
     if (
       Boolean(obj.get('isFrame' as any)) ||
       Boolean((obj as any).isFrame) ||
@@ -5918,10 +5927,12 @@ export class CanvasManager {
       Boolean((obj as any).isPhotoShapeGroup) ||
       Boolean(obj.get('isCustomFrame' as any)) ||
       Boolean((obj as any).isCustomFrame) ||
-      Boolean(obj.get('customShapeUrl' as any)) ||
-      Boolean((obj as any).customShapeUrl) ||
-      (Boolean(obj.get('frameShape' as any)) && obj.get('frameShape' as any) !== 'none') ||
-      (Boolean((obj as any).frameShape) && (obj as any).frameShape !== 'none')
+      (!isShape && (
+        Boolean(obj.get('customShapeUrl' as any)) ||
+        Boolean((obj as any).customShapeUrl) ||
+        (Boolean(obj.get('frameShape' as any)) && obj.get('frameShape' as any) !== 'none') ||
+        (Boolean((obj as any).frameShape) && (obj as any).frameShape !== 'none')
+      ))
     ) {
       return true;
     }
