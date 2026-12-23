@@ -13551,6 +13551,11 @@ export class CanvasManager {
     this.smartSpacingManager.setEnabled(enabled);
   }
 
+  /** Remove editor-only distance labels before saving/publishing an artwork. */
+  public clearSmartSpacingMeasurements(): void {
+    this.smartSpacingManager.clear();
+  }
+
   public getSmartSpacingEnabled(): boolean {
     return this.smartSpacingManager.getEnabled();
   }

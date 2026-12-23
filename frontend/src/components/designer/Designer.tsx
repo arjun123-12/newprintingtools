@@ -1445,6 +1445,10 @@ export default function Designer({
       throw new Error('Canvas is not ready.');
     }
 
+    // Smart spacing labels are temporary editor overlays. Clear them before
+    // taking the template snapshot so they never linger after a save/publish.
+    canvasManager.clearSmartSpacingMeasurements();
+
     const activeTemplateId =
       templateId ||
       designTemplateIdRef.current ||
