@@ -22,7 +22,9 @@ interface ZoomControlsProps {
   compact?: boolean;
 }
 
-const MIN_ZOOM = 0.1;
+// Small print formats can still be taller than the editor viewport at 10%.
+// Allow zooming down to 1% so users can always fit large artboards on screen.
+const MIN_ZOOM = 0.01;
 const MAX_ZOOM = 8;
 
 const clampZoom = (value: number): number => {
