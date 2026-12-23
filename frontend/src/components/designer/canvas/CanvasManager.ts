@@ -6234,20 +6234,14 @@ export class CanvasManager {
       let score = 0;
 
       // 1. Pointer inside other object (highest priority when dragging)
-      // Topmost frame under pointer gets the highest boost so background/overlapping frames don't steal the drop
+      // When a pointer is available, require it to be inside the actual Fabric
+      // object. Bounding-box or object-overlap fallback makes irregular frames
+      // capture photos even when the pointer is visibly outside the frame.
       if (pointer) {
         const pt = new Point(pointer.x, pointer.y);
+        if (!other.containsPoint(pt)) continue;
         const zBonus = (objects.length - i) * 20;
-        if (other.containsPoint(pt)) {
-          score += 10000 + zBonus;
-        } else if (
-          pointer.x >= otherBounds.left &&
-          pointer.x <= otherBounds.left + otherBounds.width &&
-          pointer.y >= otherBounds.top &&
-          pointer.y <= otherBounds.top + otherBounds.height
-        ) {
-          score += 5000 + zBonus;
-        }
+        score += 10000 + zBonus;
       }
 
       // 2. Center containment
@@ -6625,6 +6619,14 @@ export class CanvasManager {
       const isTargetFrame = this.isPhotoDropFrame(target);
 
       if (movingPhoto && !movingPhoto.isFromFrame && isTargetFrame) {
+        // Frame-fill happens after Fabric has already moved the source photo.
+        // Commit that exact pre-fill canvas first so one Ctrl+Z removes only
+        // the fill and restores the loose photo plus the empty frame in place.
+        if (this.historyDebounceTimer) {
+          clearTimeout(this.historyDebounceTimer);
+          this.historyDebounceTimer = null;
+        }
+        this.saveHistoryState();
         const slotted = await this.slotImageIntoFrame(
           target,
           movingPhoto.url,
@@ -6652,6 +6654,13 @@ export class CanvasManager {
       const targetPhoto = this.getPhotoSourceFromObject(target);
 
       if (isMovingFrame && targetPhoto && !targetPhoto.isFromFrame) {
+        // Preserve the final positions of both loose objects as the undo
+        // baseline before replacing them with the filled frame.
+        if (this.historyDebounceTimer) {
+          clearTimeout(this.historyDebounceTimer);
+          this.historyDebounceTimer = null;
+        }
+        this.saveHistoryState();
         const slotted = await this.slotImageIntoFrame(
           movingObj,
           targetPhoto.url,
