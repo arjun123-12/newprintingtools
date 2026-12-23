@@ -8789,6 +8789,25 @@ export class CanvasManager {
     const active = this.canvas.getActiveObject();
     if (!active) return;
 
+    // Fabric's ActiveSelection is only a temporary transform wrapper; its own
+    // opacity is not composited when rendering the selected child objects.
+    // Apply transparency to each selected item so the toolbar slider has a
+    // visible effect. Real Groups keep native wrapper opacity below.
+    if (active instanceof ActiveSelection && prop === 'opacity') {
+      const opacity = Math.max(0, Math.min(1, Number(value) || 0));
+      active.getObjects().forEach((object) => {
+        object.set({ opacity, dirty: true });
+        object.setCoords();
+      });
+      active.set('dirty', true);
+      active.setCoords();
+      this.canvas.requestRenderAll();
+      this.notifyChange();
+      this.notifySelection();
+      this.notifyLayers();
+      return;
+    }
+
     const isText = this.isTextObject(active);
     const isImage = active instanceof FabricImage || active.type === 'image';
 
@@ -12244,7 +12263,11 @@ export class CanvasManager {
       scaleX: Number((active.scaleX || 1).toFixed(2)),
       scaleY: Number((active.scaleY || 1).toFixed(2)),
       angle: Math.round(active.angle || 0),
-      opacity: Number((active.opacity !== undefined ? active.opacity : 1).toFixed(2)),
+      opacity: Number((isMultiple
+        ? active.getObjects().reduce((total, object) => total + (Number(object.opacity) || 0), 0) /
+          Math.max(active.getObjects().length, 1)
+        : active.opacity !== undefined ? active.opacity : 1
+      ).toFixed(2)),
       fill: (() => {
         const rawFill = usesChildStyles ? styleSource.fill : active.fill;
         const designerGrad = fabricGradientToDesignerGradient(rawFill);
