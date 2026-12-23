@@ -148,6 +148,7 @@ export const BorderPanel: React.FC<BorderPanelProps> = ({ canvasManager, selecte
   };
 
   const canRoundCorners =
+    !selected.isFrame &&
     selected.shapeType !== 'circle' &&
     selected.frameShape !== 'circle' &&
     selected.shapeType !== 'oval' &&

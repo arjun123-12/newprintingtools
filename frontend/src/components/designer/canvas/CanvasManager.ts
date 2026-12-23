@@ -9681,6 +9681,9 @@ export class CanvasManager {
     if (!this.canvas) return;
     const active = this.canvas.getActiveObject();
     if (!active) return;
+    // Frames have a fixed silhouette and support stroke only. Never replace a
+    // frame's polygon mask with the generic rounded-image clip.
+    if (this.isAnyFrameObject(active)) return;
 
     const clampedRadius = Math.max(0, Number(radius) || 0);
 

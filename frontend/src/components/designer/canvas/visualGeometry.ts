@@ -572,6 +572,16 @@ export function applyCornerRadiusToObject(
     return object;
   }
 
+  // A photo frame's silhouette is controlled by its frame shape. Applying the
+  // generic image radius here would replace its polygon clipPath with a rounded
+  // rectangle, shrinking the visible photo into a circle at large radii.
+  const isPhotoFrame =
+    Boolean(object.get?.('isFrame' as any)) ||
+    Boolean((object as any).isFrame) ||
+    Boolean((object as any).isPhotoShapeGroup) ||
+    Boolean((object as any).isCustomFrame);
+  if (isPhotoFrame) return object;
+
   // B. Frame Group (photoShapeGroup or customFrameGroup)
   const isFrame =
     Boolean(object.get?.('isFrame' as any)) ||

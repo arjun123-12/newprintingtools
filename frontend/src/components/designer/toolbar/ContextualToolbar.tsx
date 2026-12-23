@@ -1252,7 +1252,7 @@ export const ContextualToolbar: React.FC<ContextualToolbarProps> = ({
                 </svg>
               </button>
 
-              {selected.frameShape !== 'circle' && selected.frameShape !== 'oval' && selected.shapeType !== 'circle' && selected.shapeType !== 'oval' && (
+              {!selected.isFrame && selected.frameShape !== 'circle' && selected.frameShape !== 'oval' && selected.shapeType !== 'circle' && selected.shapeType !== 'oval' && (
                 /* Canva Corner Rounding Icon Button */
                 <div className="relative">
                   <button
@@ -1369,7 +1369,7 @@ export const ContextualToolbar: React.FC<ContextualToolbarProps> = ({
           )}
 
           {/* Canva Corner Rounding Icon Button (for Rect / Shapes / Polygons / Triangles / Stars / SVGs) */}
-          {(isShape || selected.type === 'rect' || selected.type === 'shape' || selected.type === 'triangle' || selected.type === 'polygon' || selected.type === 'path') &&
+          {!selected.isFrame && (isShape || selected.type === 'rect' || selected.type === 'shape' || selected.type === 'triangle' || selected.type === 'polygon' || selected.type === 'path') &&
             selected.type !== 'circle' &&
             selected.shapeType !== 'circle' &&
             selected.shapeType !== 'oval' &&
