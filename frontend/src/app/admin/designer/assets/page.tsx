@@ -298,11 +298,13 @@ export default function AdminAssetsPage() {
     });
   };
 
-  const handleDeleteAsset = (id: string) => {
+  const handleDeleteAsset = (id: string, isTemplateImage = false) => {
     setConfirmDialog({
       isOpen: true,
-      title: 'Delete Asset',
-      message: 'Are you sure you want to delete this asset? This action cannot be undone.',
+      title: isTemplateImage ? 'Delete Template Image' : 'Delete Asset',
+      message: isTemplateImage
+        ? 'Permanently delete this image from storage? Templates that use it may show a missing image. This action cannot be undone.'
+        : 'Are you sure you want to delete this asset? This action cannot be undone.',
       onConfirm: async () => {
         try {
           await designAssetService.deleteAsset(id);
@@ -684,6 +686,7 @@ export default function AdminAssetsPage() {
                     <th className="px-4 py-3">R2 / Storage Disk</th>
                     <th className="px-4 py-3">Storage Path</th>
                     <th className="px-4 py-3">Processed</th>
+                    <th className="px-4 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
@@ -700,6 +703,17 @@ export default function AdminAssetsPage() {
                       <td className="px-4 py-3 font-mono text-[11px] break-all">{asset.file_path || '—'}</td>
                       <td className="px-4 py-3 whitespace-nowrap">
                         {asset.created_at ? new Date(asset.created_at).toLocaleString() : '—'}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteAsset(asset.id, true)}
+                          className="rounded-lg p-2 text-rose-600 transition hover:bg-rose-50 hover:text-rose-700"
+                          title="Delete image and stored file"
+                          aria-label={`Delete ${asset.name}`}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
                       </td>
                     </tr>
                   ))}
