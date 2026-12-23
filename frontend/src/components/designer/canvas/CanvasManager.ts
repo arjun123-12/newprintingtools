@@ -6627,18 +6627,26 @@ export class CanvasManager {
           this.historyDebounceTimer = null;
         }
         this.saveHistoryState();
-        const slotted = await this.slotImageIntoFrame(
-          target,
-          movingPhoto.url,
-          movingPhoto.metadata
-        );
+        const wasProcessingHistory = this.isProcessingHistory;
+        this.isProcessingHistory = true;
+        let slotted: FabricImage | null = null;
+        try {
+          slotted = await this.slotImageIntoFrame(
+            target,
+            movingPhoto.url,
+            movingPhoto.metadata
+          );
 
-        if (slotted) {
-          if (movingObj !== target) {
-            // Remove loose standalone image from canvas
+          if (slotted && movingObj !== target) {
+            // Remove the loose source before the single AFTER snapshot. If the
+            // slot helper records history first, undo exposes a duplicate photo.
             this.canvas.remove(movingObj);
           }
+        } finally {
+          this.isProcessingHistory = wasProcessingHistory;
+        }
 
+        if (slotted) {
           this.canvas.setActiveObject(slotted);
           this.canvas.requestRenderAll();
           this.notifyChange();
@@ -6661,14 +6669,21 @@ export class CanvasManager {
           this.historyDebounceTimer = null;
         }
         this.saveHistoryState();
-        const slotted = await this.slotImageIntoFrame(
-          movingObj,
-          targetPhoto.url,
-          targetPhoto.metadata
-        );
+        const wasProcessingHistory = this.isProcessingHistory;
+        this.isProcessingHistory = true;
+        let slotted: FabricImage | null = null;
+        try {
+          slotted = await this.slotImageIntoFrame(
+            movingObj,
+            targetPhoto.url,
+            targetPhoto.metadata
+          );
+          if (slotted) this.canvas.remove(target);
+        } finally {
+          this.isProcessingHistory = wasProcessingHistory;
+        }
 
         if (slotted) {
-          this.canvas.remove(target);
           this.canvas.setActiveObject(slotted);
           this.canvas.requestRenderAll();
           this.notifyChange();
