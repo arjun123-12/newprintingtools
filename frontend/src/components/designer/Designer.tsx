@@ -472,6 +472,7 @@ export default function Designer({
   const lastSavedPayloadFingerprintRef = useRef<string | null>(null);
   const metadataAutosaveReadyRef = useRef<boolean>(false);
   const canvasImageUploadCacheRef = useRef<Map<string, string>>(new Map());
+  const canvasImageValidationCacheRef = useRef<Map<string, Promise<void>>>(new Map());
 
   const containerDimensionsRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
   const isAutoFitRef = useRef<boolean>(true);
@@ -726,13 +727,31 @@ export default function Designer({
     copyR2ToApplicationStorage = false
   ): Promise<string> => {
     const normalized = normalizeEmbeddedImage(source);
-    if (isPersistedStorageImageUrl(normalized) &&
-        !(copyR2ToApplicationStorage && isR2ImageUrl(normalized))) {
-      return formatImageUrl(normalized);
-    }
-
+    // Reuse the known destination of a prior copy before checking storage.
+    // This also prevents repeated template saves from duplicating the same file.
     const cachedUrl = canvasImageUploadCacheRef.current.get(normalized);
     if (cachedUrl) return cachedUrl;
+
+    if (isPersistedStorageImageUrl(normalized) && !copyR2ToApplicationStorage) {
+      // A storage-looking URL may point to a deleted or inaccessible file.
+      // Verify it now so template saves cannot silently preserve a broken image
+      // reference that only fails later when another customer opens the design.
+      const storedUrl = formatImageUrl(normalized);
+      let validation = canvasImageValidationCacheRef.current.get(storedUrl);
+      if (!validation) {
+        validation = urlToSafeDataUrl(storedUrl, 15000, true).then(() => undefined);
+        canvasImageValidationCacheRef.current.set(storedUrl, validation);
+      }
+      try {
+        await validation;
+      } catch {
+        canvasImageValidationCacheRef.current.delete(storedUrl);
+        throw new Error(
+          'A stored image could not be verified. Re-upload or relink that image before saving the template.'
+        );
+      }
+      return storedUrl;
+    }
 
     const imageData = isEmbeddedImageSource(normalized)
       ? normalized
@@ -742,6 +761,8 @@ export default function Designer({
       sourceUrl: isRemoteImageSource(normalized) ? normalized : metadata.sourceUrl,
     });
     canvasImageUploadCacheRef.current.set(normalized, storedUrl);
+    canvasImageUploadCacheRef.current.set(normalizeEmbeddedImage(storedUrl), storedUrl);
+    canvasImageUploadCacheRef.current.set(formatImageUrl(storedUrl), storedUrl);
     return storedUrl;
   }, [uploadEmbeddedImageSource]);
 
@@ -776,7 +797,7 @@ export default function Designer({
 
       if (anyObj.type === 'image' &&
           (isEmbeddedImageSource(src) || isRemoteImageSource(src) ||
-            (copyR2ToApplicationStorage && isR2ImageUrl(src)))) {
+            (copyR2ToApplicationStorage && isPersistedStorageImageUrl(src)))) {
         const uploadedUrl = await persistCanvasImageSource(
           src,
           imageSourceMetadata(anyObj),
@@ -799,7 +820,7 @@ export default function Designer({
 
         const existingOriginal = normalizeEmbeddedImage(anyObj.originalSrc || anyObj.get?.('originalSrc') || '');
         const preserveOriginal =
-          existingOriginal && isPersistedStorageImageUrl(existingOriginal)
+          !copyR2ToApplicationStorage && existingOriginal && isPersistedStorageImageUrl(existingOriginal)
             ? existingOriginal
             : storedUrl;
 
@@ -897,15 +918,16 @@ export default function Designer({
                 (copyR2ToApplicationStorage && isR2ImageUrl(source)));
 
           if (sourceToPersist) {
-            const sourceIsAlreadyStored = isPersistedStorageImageUrl(sourceToPersist) &&
-              !(copyR2ToApplicationStorage && isR2ImageUrl(sourceToPersist));
-            const durableSource = sourceIsAlreadyStored
-              ? formatImageUrl(sourceToPersist)
-              : await persistCanvasImageSource(sourceToPersist, metadata, copyR2ToApplicationStorage);
+            const durableSource = await persistCanvasImageSource(
+              sourceToPersist,
+              metadata,
+              copyR2ToApplicationStorage
+            );
             for (const key of imageSourceKeys) {
               const source = value[key];
               if (typeof source === 'string' && source.length > 0 &&
                   (isEmbeddedImageSource(source) || isRemoteImageSource(source) ||
+                    isPersistedStorageImageUrl(source) ||
                     (copyR2ToApplicationStorage && isR2ImageUrl(source)))) {
                 value[key] = durableSource;
               }
@@ -932,6 +954,7 @@ export default function Designer({
           // image object so one stale URL cannot reject the whole template.
           if (sourceKeys.has(key) && typeof source === 'string' &&
               (isEmbeddedImageSource(source) || isRemoteImageSource(source) ||
+                isPersistedStorageImageUrl(source) ||
                 (copyR2ToApplicationStorage && isR2ImageUrl(source)))) {
             value[key] = await persistCanvasImageSource(source, metadata, copyR2ToApplicationStorage);
           } else {
