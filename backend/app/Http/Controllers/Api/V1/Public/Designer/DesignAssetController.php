@@ -13,7 +13,9 @@ class DesignAssetController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        $query = DesignAsset::with('category')->where('is_active', true);
+        $query = DesignAsset::with('category')
+            ->where('is_active', true)
+            ->whereDoesntHave('category', fn ($category) => $category->where('slug', 'template-images'));
 
         if ($request->has('search')) {
             $query->where('name', 'like', '%' . $request->search . '%');
@@ -78,7 +80,7 @@ class DesignAssetController extends Controller
 
     public function show(DesignAsset $asset): JsonResponse
     {
-        if (!$asset->is_active) {
+        if (!$asset->is_active || $asset->category?->slug === 'template-images') {
             return response()->json(['success' => false, 'message' => 'Asset not found or inactive.'], 404);
         }
 
@@ -103,7 +105,8 @@ class DesignAssetController extends Controller
             "assets:categories:{$assetType}",
             600,
             function () use ($request) {
-                $query = DesignAssetCategory::where('is_active', true);
+                $query = DesignAssetCategory::where('is_active', true)
+                    ->where('slug', '!=', 'template-images');
 
                 if ($request->has('asset_type')) {
                     $query->where('asset_type', $request->asset_type);

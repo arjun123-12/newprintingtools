@@ -11,7 +11,7 @@ import { BulkAssetUploadModal } from '@/components/admin/designer/BulkAssetUploa
 import { formatImageUrl } from '@/utils/imageUrl';
 import { useDebounce } from '@/hooks/useDebounce';
 
-type TabType = 'all' | AssetType | 'category';
+type TabType = 'all' | AssetType | 'category' | 'template-images';
 const ASSETS_PER_PAGE = 40;
 
 const isUnrenderableFormat = (url?: string | null) => {
@@ -162,11 +162,23 @@ export default function AdminAssetsPage() {
         setAssets([]);
         setAssetPagination({ lastPage: 1, perPage: ASSETS_PER_PAGE, total: 0 });
       } else {
+        const templateImagesCategory = activeTab === 'template-images'
+          ? categories.find((category) => category.slug === 'template-images')
+          : null;
+
+        if (activeTab === 'template-images' && !templateImagesCategory) {
+          setAssets([]);
+          setAssetPagination({ lastPage: 1, perPage: ASSETS_PER_PAGE, total: 0 });
+          return;
+        }
+
         const queryParams: any = {
           page: assetPage,
           per_page: ASSETS_PER_PAGE,
         };
-        if (activeTab !== 'all') {
+        if (activeTab === 'template-images' && templateImagesCategory) {
+          queryParams.category_id = templateImagesCategory.id;
+        } else if (activeTab !== 'all' && activeTab !== 'template-images') {
           queryParams.asset_type = activeTab;
         }
         if (debouncedSearch.trim()) {
@@ -206,7 +218,7 @@ export default function AdminAssetsPage() {
     } finally {
       setLoading(false);
     }
-  }, [activeTab, assetPage, debouncedSearch]);
+  }, [activeTab, assetPage, debouncedSearch, categories]);
 
   const refreshCategoriesAndAssets = useCallback(async () => {
     await Promise.all([loadCategories(), loadData()]);
@@ -385,7 +397,11 @@ export default function AdminAssetsPage() {
     ? categories.filter((c) => c.name.toLowerCase().includes(searchQuery.toLowerCase()))
     : categories;
 
-  const currentAssetType: AssetType = activeTab === 'all' || activeTab === 'category' ? 'element' : activeTab;
+  const currentAssetType: AssetType = activeTab === 'all' || activeTab === 'category'
+    ? 'element'
+    : activeTab === 'template-images'
+      ? 'photo'
+      : activeTab;
 
   return (
     <div className="max-w-7xl mx-auto space-y-6 select-none font-sans">
@@ -444,6 +460,7 @@ export default function AdminAssetsPage() {
               { id: 'all', label: 'All Assets' },
               { id: 'text', label: 'Text' },
               { id: 'photo', label: 'Photos' },
+              { id: 'template-images', label: 'Template Images' },
               { id: 'frame', label: 'Frames' },
               { id: 'shape', label: 'Shapes' },
               { id: 'element', label: 'Elements' },
@@ -647,6 +664,71 @@ export default function AdminAssetsPage() {
                 ))}
               </tbody>
             </table>
+          )}
+        </div>
+      ) : activeTab === 'template-images' ? (
+        <div>
+          <div className="bg-white rounded-2xl border border-gray-200 overflow-hidden shadow-2xs">
+            {assets.length === 0 ? (
+              <EmptyState
+                title="No template images yet"
+                description="Background-removed images will appear here after they are stored for template use."
+              />
+            ) : (
+              <table className="w-full text-left text-xs text-gray-600">
+                <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 font-semibold uppercase tracking-wider">
+                  <tr>
+                    <th className="px-4 py-3">Image</th>
+                    <th className="px-4 py-3">Name</th>
+                    <th className="px-4 py-3">Provider</th>
+                    <th className="px-4 py-3">R2 / Storage Disk</th>
+                    <th className="px-4 py-3">Storage Path</th>
+                    <th className="px-4 py-3">Processed</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {assets.map((asset) => (
+                    <tr key={asset.id} className="hover:bg-gray-50/70">
+                      <td className="px-4 py-2">
+                        <div className="relative h-14 w-20 overflow-hidden rounded border border-gray-200 bg-gray-50">
+                          <AssetCardMedia asset={asset} />
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 font-semibold text-gray-900">{asset.name}</td>
+                      <td className="px-4 py-3 capitalize">{asset.provider || '—'}</td>
+                      <td className="px-4 py-3 font-mono">{asset.storage_disk || '—'}</td>
+                      <td className="px-4 py-3 font-mono text-[11px] break-all">{asset.file_path || '—'}</td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        {asset.created_at ? new Date(asset.created_at).toLocaleString() : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+          {assets.length > 0 && (
+            <div className="mt-5 flex items-center justify-between rounded-xl border border-gray-200 bg-white px-4 py-3 text-xs text-gray-600">
+              <span>
+                Showing {(assetPage - 1) * assetPagination.perPage + 1}–
+                {Math.min(assetPage * assetPagination.perPage, assetPagination.total)} of {assetPagination.total} images
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAssetPage((page) => Math.max(1, page - 1))}
+                  disabled={loading || assetPage <= 1}
+                  className="rounded-lg border border-gray-300 px-3 py-2 font-semibold text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+                >Previous</button>
+                <span>Page {assetPage} of {assetPagination.lastPage}</span>
+                <button
+                  type="button"
+                  onClick={() => setAssetPage((page) => Math.min(assetPagination.lastPage, page + 1))}
+                  disabled={loading || assetPage >= assetPagination.lastPage}
+                  className="rounded-lg border border-gray-300 px-3 py-2 font-semibold text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+                >Next</button>
+              </div>
+            </div>
           )}
         </div>
       ) : (

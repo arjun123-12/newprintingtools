@@ -2,6 +2,8 @@
 
 namespace App\Services\Freepik;
 
+use App\Models\DesignAsset;
+use App\Models\DesignAssetCategory;
 use App\Services\Storage\ObjectStorageService;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
@@ -261,6 +263,45 @@ class FreepikDownloadService
             ]
         );
 
+        // Keep a searchable admin-library record for each permanently stored
+        // background-removed image. These are operational image records, so
+        // they stay inactive in the public designer asset feed by default.
+        $category = DesignAssetCategory::firstOrCreate(
+            ['slug' => 'template-images'],
+            [
+                'name' => 'Template Images',
+                'asset_type' => 'photo',
+                'description' => 'Images processed for use in design templates, including background-removed images.',
+                'is_active' => false,
+                'sort_order' => 999,
+            ]
+        );
+
+        $assetSlug = 'template-image-' . substr(hash('sha256', $storedImage['path']), 0, 40);
+        DesignAsset::firstOrCreate(
+            ['slug' => $assetSlug],
+            [
+                'category_id' => $category->id,
+                'name' => 'Background removed image ' . now()->format('Y-m-d H:i'),
+                'asset_type' => 'photo',
+                'file_path' => $storedImage['path'],
+                'storage_disk' => $storedImage['disk'],
+                'file_url' => $storedImage['url'],
+                'metadata' => [
+                    'source_provider' => 'magnific',
+                    'source_provider_asset_id' => $this->magnificImageId($temporaryUrl),
+                    'source_url' => $this->sanitizedSourceUrl($temporaryUrl),
+                    'processing_type' => 'remove_background',
+                    'template_image' => true,
+                    'template_images_archive' => true,
+                ],
+                'provider' => 'magnific',
+                'provider_asset_id' => $this->magnificImageId($temporaryUrl),
+                'is_active' => false,
+                'sort_order' => 0,
+            ]
+        );
+
         return [
             'url' => $storedImage['url'],
             'file_url' => $storedImage['url'],
@@ -400,6 +441,7 @@ class FreepikDownloadService
 
         return [
             'path' => $path,
+            'disk' => $disk,
             'url' => $directory === 'designer/removed-backgrounds'
                 ? route('designer.removed-backgrounds.show', ['filename' => basename($path)])
                 : ($storageObject->public_url ?: app(ObjectStorageService::class)->publicUrl($disk, $path)),

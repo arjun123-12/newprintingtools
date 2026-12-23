@@ -27,6 +27,7 @@ export interface DesignAsset {
   slug: string;
   asset_type: AssetType;
   file_path?: string | null;
+  storage_disk?: string | null;
   file_url?: string | null;
   thumbnail_path?: string | null;
   thumbnail_url?: string | null;
