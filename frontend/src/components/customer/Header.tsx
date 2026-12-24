@@ -194,6 +194,25 @@ export default function Header() {
 
       </div>
 
+      {/* Holiday closure announcement */}
+      <div className="holiday-announcement" role="note" aria-label="Christmas holiday closure notice">
+        <p className="sr-only">
+          We are closed for the Christmas break. All work resumes from 10 January.
+        </p>
+        <div className="holiday-announcement__track" aria-hidden="true">
+          {[0, 1].map((copy) => (
+            <span className="holiday-announcement__message" key={copy}>
+              <span className="holiday-announcement__snowflake">❄</span>
+              <span className="holiday-announcement__badge">Holiday Notice</span>
+              We’re closed for the Christmas break. All work resumes from 10 January.
+              <span className="holiday-announcement__separator">✦</span>
+              Thank you for your patience.
+              <span className="holiday-announcement__snowflake">❄</span>
+            </span>
+          ))}
+        </div>
+      </div>
+
       {/* Mobile Drawer Menu */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 top-20 z-40 bg-black/50 backdrop-blur-sm md:hidden animate-fade-in">
