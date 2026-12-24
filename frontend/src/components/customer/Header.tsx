@@ -197,14 +197,14 @@ export default function Header() {
       {/* Holiday closure announcement */}
       <div className="holiday-announcement" role="note" aria-label="Christmas holiday closure notice">
         <p className="sr-only">
-          We are closed for the Christmas break. All work resumes from 10 January.
+          We are closed for the Christmas break. All work resumes from 10th January 2027.
         </p>
         <div className="holiday-announcement__track" aria-hidden="true">
           {[0, 1].map((copy) => (
             <span className="holiday-announcement__message" key={copy}>
               <span className="holiday-announcement__snowflake">❄</span>
               <span className="holiday-announcement__badge">Holiday Notice</span>
-              We’re closed for the Christmas break. All work resumes from 10 January.
+              We’re closed for the Christmas break. All work resumes from 10th January 2027.
               <span className="holiday-announcement__separator">✦</span>
               Thank you for your patience.
               <span className="holiday-announcement__snowflake">❄</span>
