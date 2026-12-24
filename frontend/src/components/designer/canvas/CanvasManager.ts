@@ -233,7 +233,7 @@ installBlurOutputBoundsGuard();
 };
 
 export const ZOOM_PRESETS = [
-  0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0,
+  0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0, 5.0,
 ];
 
 // Keep the interactive editor bitmap inside browser-friendly limits. Print
@@ -909,7 +909,7 @@ export class CanvasManager {
       baseSize.height <= MAX_EDITOR_CANVAS_SIDE &&
       baseArea <= 24_000_000
     ) {
-      return 8;
+      return 5;
     }
 
     const maxBySide = Math.min(
@@ -921,7 +921,7 @@ export class CanvasManager {
         Math.max(baseArea, 1)
     );
 
-    return Math.max(0.001, Math.min(8, maxBySide, maxByArea));
+    return Math.max(0.001, Math.min(5, maxBySide, maxByArea));
   }
 
   /** Keep document coordinates unchanged while shifting the artboard into the pasteboard. */
