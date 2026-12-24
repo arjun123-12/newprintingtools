@@ -238,8 +238,11 @@ export const ZOOM_PRESETS = [
 
 // Keep the interactive editor bitmap inside browser-friendly limits. Print
 // exports use document dimensions separately and are not reduced by this cap.
-const MAX_EDITOR_CANVAS_SIDE = 8192;
-const MAX_EDITOR_CANVAS_AREA = 6_000_000;
+// Keep the live editor responsive on large-format artwork while leaving room
+// to zoom in beyond the previous ~10% ceiling. Print/export renders use their
+// own full-resolution pipeline and are unaffected by this interactive budget.
+const MAX_EDITOR_CANVAS_SIDE = 12288;
+const MAX_EDITOR_CANVAS_AREA = 12_000_000;
 
 const CANVAS_API_URL = (
   process.env.NEXT_PUBLIC_API_URL ||

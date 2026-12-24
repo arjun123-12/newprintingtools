@@ -104,6 +104,7 @@ type ActivePopoverType =
   | 'opacity'
   | 'effects'
   | 'rotate'
+  | 'flip'
   | 'more'
   | 'brushTool'
   | 'brushSize'
@@ -1203,32 +1204,6 @@ export const ContextualToolbar: React.FC<ContextualToolbarProps> = ({
             </div>
           )}
 
-          {/* Flip Horizontal */}
-          <button
-            type="button"
-            onClick={() => handleUpdate('flipX', !selected.flipX)}
-            title="Flip Horizontal"
-            className={`w-9 h-9 rounded-xl border flex items-center justify-center transition ${selected.flipX
-              ? 'bg-purple-50 border-purple-300 text-purple-600'
-              : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'
-              }`}
-          >
-            <FlipHorizontal className="w-4 h-4" />
-          </button>
-
-          {/* Flip Vertical */}
-          <button
-            type="button"
-            onClick={() => handleUpdate('flipY', !selected.flipY)}
-            title="Flip Vertical"
-            className={`w-9 h-9 rounded-xl border flex items-center justify-center transition ${selected.flipY
-              ? 'bg-purple-50 border-purple-300 text-purple-600'
-              : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'
-              }`}
-          >
-            <FlipVertical className="w-4 h-4" />
-          </button>
-
           {/* Canva Border Style Icon Button (only if not already rendered by Shape controls) */}
           {!isShape && (
             <>
@@ -1517,30 +1492,6 @@ export const ContextualToolbar: React.FC<ContextualToolbarProps> = ({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={() => handleUpdate('flipX', !selected.flipX)}
-            title="Flip group horizontally"
-            className={`w-9 h-9 rounded-xl border flex items-center justify-center transition ${selected.flipX
-              ? 'bg-purple-50 border-purple-300 text-purple-600'
-              : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'
-              }`}
-          >
-            <FlipHorizontal className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleUpdate('flipY', !selected.flipY)}
-            title="Flip group vertically"
-            className={`w-9 h-9 rounded-xl border flex items-center justify-center transition ${selected.flipY
-              ? 'bg-purple-50 border-purple-300 text-purple-600'
-              : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'
-              }`}
-          >
-            <FlipVertical className="w-4 h-4" />
-          </button>
-
           {/* Canva Crop Button for Group */}
           <button
             type="button"
@@ -1771,6 +1722,59 @@ export const ContextualToolbar: React.FC<ContextualToolbarProps> = ({
                 canvasManager={canvasManager}
                 onClose={() => setActivePopover(null)}
               />
+            )}
+          </div>
+
+          {/* Canva-style Flip menu for every selected object */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => togglePopover('flip')}
+              title="Flip object"
+              aria-expanded={activePopover === 'flip'}
+              className={`h-9 px-3 rounded-xl border text-sm font-semibold flex items-center gap-2 transition ${activePopover === 'flip'
+                ? 'bg-blue-50 border-blue-400 text-blue-700'
+                : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'
+                }`}
+            >
+              <FlipHorizontal className="w-4 h-4" />
+              <span>Flip</span>
+              <ChevronDown className="w-3.5 h-3.5" />
+            </button>
+            {activePopover === 'flip' && (
+              <div
+                onMouseDown={(event) => event.stopPropagation()}
+                className="absolute right-0 top-full z-50 mt-2 w-56 rounded-xl border border-gray-200 bg-white p-1.5 shadow-xl"
+                role="menu"
+                aria-label="Flip options"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    handleUpdate('flipX', !selected.flipX);
+                    setActivePopover(null);
+                  }}
+                  className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm font-medium text-gray-700 hover:bg-gray-50"
+                >
+                  <FlipHorizontal className="h-4 w-4 text-gray-500" />
+                  <span className="flex-1">Flip horizontal</span>
+                  {selected.flipX && <Check className="h-4 w-4 text-blue-600" />}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    handleUpdate('flipY', !selected.flipY);
+                    setActivePopover(null);
+                  }}
+                  className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm font-medium text-gray-700 hover:bg-gray-50"
+                >
+                  <FlipVertical className="h-4 w-4 text-gray-500" />
+                  <span className="flex-1">Flip vertical</span>
+                  {selected.flipY && <Check className="h-4 w-4 text-blue-600" />}
+                </button>
+              </div>
             )}
           </div>
 
